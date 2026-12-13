@@ -1,0 +1,7 @@
+out/
+kernel/build/
+kernel/build-sim/
+kernel/*.gba
+kernel/*.elf
+kernel/*.map
+sim/build/
