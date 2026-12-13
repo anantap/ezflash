@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
-"""Bakes the UI fonts into kernel/source/ui/ui_fonts.c: printable ASCII,
+"""Bakes the UI fonts into <cart>/source/ui/ui_fonts.c: printable ASCII,
 4-bit coverage per pixel (16 levels), proportional advances.
-    tools/make-fonts.py
+    tools/make-fonts.py de|omega
 Inter (assets/fonts/Inter.ttf) is under the SIL Open Font License (OFL.txt)."""
-import os
+import os, sys
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TTF = os.path.join(ROOT, "assets/fonts/Inter.ttf")
-OUT = os.path.join(ROOT, "kernel/source/ui/ui_fonts.c")
 # name: (pixel size, weight)
-FONTS = {"ui_font_body": (11, 450), "ui_font_bold": (12, 620),
-         "ui_font_small": (9, 560), "ui_font_title": (17, 700)}
+SETS = {
+    # The DE's menu: small type, nine rows.
+    "de": ("kernel", {"ui_font_body": (11, 450), "ui_font_bold": (12, 620),
+                      "ui_font_small": (9, 560), "ui_font_title": (17, 700)}),
+    # The original Omega's minimal menu: big bold rows, small caps for the hints.
+    "omega": ("omega", {"ui_font_body": (11, 500), "ui_font_bold": (14, 640),
+                        "ui_font_small": (9, 700), "ui_font_title": (17, 700)}),
+}
+if len(sys.argv) != 2 or sys.argv[1] not in SETS:
+    sys.exit("usage: tools/make-fonts.py de|omega")
+DIR, FONTS = SETS[sys.argv[1]]
+OUT = os.path.join(ROOT, DIR, "source/ui/ui_fonts.c")
 FIRST, LAST = 32, 126
 
 def bake(name, size, weight):

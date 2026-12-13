@@ -9,6 +9,7 @@
 #include <gba_systemcalls.h>
 
 #include "NORflash_OP.h"
+#include "ui/ui.h"
 #include "ezkernel.h"
 #include "draw.h"
 #include "lang.h"
@@ -99,10 +100,10 @@ void Chip_Erase()
 		VBlankIntrWait();		
 		VBlankIntrWait();	
 		ShowTime(NOR_list,0);
-		DrawPic((u16*)(gImage_MENU+78*128*2), 56, 90+13, 128, 13, 0, 0, 1);//show menu pic
-		
-		itoa(count,msg,2);
-		DrawHZText12(msg,0,60,90+13,gl_color_text,1);
+		if(count % 20 == 0) {           // about once a second
+			sprintf(msg,"Erasing... %lu s",count/20);
+			ui_status(msg);
+		}
 		count++;
 
 		VBlankIntrWait();
@@ -115,10 +116,7 @@ void Chip_Erase()
 //-----------------------------------------------------------
 void FormatNor()
 {
-	char msg[128];
-	sprintf(msg,"%s",gl_formatnor_info);
-
-	DrawHZText12(msg,0,60,90,gl_color_text,1);
+	ui_confirm(gl_nor_op[2], "Erase every game in NOR?", gl_formatnor_info, "B|CANCEL|A|ERASE");
 
 	while(1)
 	{
@@ -126,6 +124,7 @@ void FormatNor()
 		scanKeys();
 		u16 keys = keysDown();
 		if (keys & KEY_A) {
+			ui_loading(gl_nor_op[2], 0);
 			Chip_Erase();
 			memset(pNorFS,00,sizeof(FM_NOR_FS)*MAX_NOR);
 			return;
@@ -278,13 +277,10 @@ u32 Loadfile2NOR(TCHAR *filename, u32 NORaddress,u32 have_patch)
 		sprintf(tmpNorFS.filename,"%s",filename);
 		dmaCopy(&tmpNorFS,&pNorFS[game_total_NOR], sizeof(FM_NOR_FS));
  
-		Clear(60,160-15,120,15,gl_color_cheat_black,1);	
-		DrawHZText12(gl_writing,0,78,160-15,gl_color_text,1);	
 		for(blocknum=0;blocknum<filesize;blocknum+=0x20000)
-		{		
-			sprintf(msg,"%luMb",(blocknum)/0x20000);
-			Clear(78+54,160-15,100,15,gl_color_cheat_black,1);
-			DrawHZText12(msg,0,78+54,160-15,gl_color_text,1);
+		{
+			sprintf(msg,"Writing to NOR: %lu / %lu Mbit",(blocknum)/0x20000,filesize/0x20000);
+			ui_progress(blocknum, filesize, msg);
 			Block_Erase(blocknum+NORaddress);
 
 			f_lseek(&gfile, blocknum);

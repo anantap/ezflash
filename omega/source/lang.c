@@ -168,15 +168,15 @@ const char *zh_nor_op[3]={
 
 
 //с╒нд
-const char en_init_error[]="Micro SD card initial error";
+const char en_init_error[]="Can't read the microSD card";
 const char en_power_off[]="Power off";
-const char en_init_ok[]="Micro SD card initial OK";
+const char en_init_ok[]="microSD card ready";
 const char en_Loading[]="Loading...";
-const char en_file_overflow[]="The file overflow";
+const char en_file_overflow[]="Too big to load";
 
-const char en_menu_btn[]="[B]CANCEL    [A]OK";
-const char en_writing[]="WRITING...";
-const char en_lastest_game[]="SELECT THE LASTEST";
+const char en_menu_btn[]="[B]Cancel    [A]OK";
+const char en_writing[]="Writing...";
+const char en_lastest_game[]="Only the last game can be deleted";
 
 const char en_time[]="     TIME";
 const char en_Mon[]="MON";
@@ -201,25 +201,25 @@ const char en_lang[]="ENGLISH";
 const char en_set_btn[]="SET";
 const char en_ok_btn[]=" OK";
 
-const char en_formatnor_info[]="SURE?about 4 mins";
+const char en_formatnor_info[]="Takes about 4 minutes";
 
-const char en_check_sav[]="CHECKING SAV FILE";
-const char en_make_sav[] ="CREATING SAV FILE";
+const char en_check_sav[]="Checking save file";
+const char en_make_sav[] ="Creating save file";
 
-const char en_check_RTS[]="CHECKING RTS FILE";
-const char en_make_RTS[] ="CREATING RTS FILE";
+const char en_check_RTS[]="Checking save state file";
+const char en_make_RTS[] ="Creating save state file";
 
-const char en_check_pat[]="CHECKING PAT FILE";
-const char en_make_pat[] ="CREATING PAT FILE";
+const char en_check_pat[]="Checking patch file";
+const char en_make_pat[] ="Creating patch file";
 
-const char en_loading_game[]="LOADING GAME";
+const char en_loading_game[]="Starting game";
 
 const char en_engine[]="   ENGINE";
 const char en_use_engine[]="FAST PATCH ENGINE";
 
-const char en_recently_play[]="RECENT PLAYED";
+const char en_recently_play[]="Recently played";
 
-const char en_START_help[]="Open recently played list";
+const char en_START_help[]="Recently played";
 const char en_SELECT_help[]="Thumbnail toggle";
 const char en_L_A_help[]="Multiboot";
 const char en_LSTART_help[]="Delete file";
@@ -240,17 +240,17 @@ const char en_error_5[]="Make save error";
 const char en_error_6[]="RTS file error";
 
 const char *en_rom_menu[] = {
-	"CLEAN BOOT",
-	"BOOT WITH ADDON",
-	"WRITE TO NOR CLEAN",
-	"WRITE TO NOR ADDON",
-	"SAVE TYPE",
-	"CHEAT",
+	"Play",
+	"Play with add-ons",
+	"Write to NOR",
+	"Write to NOR with add-ons",
+	"Save type",
+	"Cheats",
 };
 const char *en_nor_op[3]={
-	"DIRECT BOOT",
-	"DELETE",
-	"FORMAT ALL",
+	"Play",
+	"Delete",
+	"Erase all of NOR",
 };	
 
 //---------------------------------------------------------------------------------

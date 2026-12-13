@@ -10,6 +10,7 @@
 
 
 #include "ezkernel.h"
+#include "ui/ui.h"
 
 
 int current_y = 1;
@@ -28,18 +29,39 @@ void IWRAM_CODE Clear(u16 x, u16 y, u16 w, u16 h, u16 c, u8 isDrawDirect)
     hh = (y+h>160)?160:(y+h);
     ww  = (x+w>240)?(240-x):w;
 
-	//u16 tmp[240];
-	for(u32 i=0;i<240;i++)
-		((u16*)pReadCache)[i] = c;
-
+	// a DMA fill from one fixed value: pReadCache is the menu's off-screen frame
+	vu16 fill = c;
 	for(yi=y; yi < hh; yi++)
-		dmaCopy(pReadCache,p+yi*240+x,ww*2);         
+		DMA3COPY((void *)&fill, p+yi*240+x, DMA_SRC_FIXED | DMA16 | ww);
+}
+//******************************************************************************
+// The stock full-page pictures. The new menu draws its own plain page instead.
+extern const unsigned char gImage_SD[], gImage_NOR[], gImage_SET[], gImage_HELP[], gImage_RECENTLY[];
+
+static int page_image(const u16 *g)
+{
+	return g == (const u16 *)gImage_SD || g == (const u16 *)gImage_NOR || g == (const u16 *)gImage_SET ||
+	       g == (const u16 *)gImage_HELP || g == (const u16 *)gImage_RECENTLY;
+}
+
+static void plain_page(const u16 *g)
+{
+	const char *title = 0;
+	if (g == (const u16 *)gImage_SET) title = "Settings";
+	ui_bg(0, 0, UI_W, UI_H);
+	ui_present_all();
+	ui_top(title, 0);
 }
 //******************************************************************************
 void IWRAM_CODE ClearWithBG(u16* pbg,u16 x, u16 y, u16 w, u16 h, u8 isDrawDirect)
 {
 	u16 *p;
 	u16 yi,ww,hh;
+
+	if(page_image(pbg)) {
+		Clear(x, y, w, h, UI_BLACK, isDrawDirect);
+		return;
+	}
     
 	if(isDrawDirect)
 		p = VideoBuffer;
@@ -58,6 +80,10 @@ void IWRAM_CODE DrawPic(u16 *GFX, u16 x, u16 y, u16 w, u16 h, u8 isTrans, u16 tc
 	u16 *p,c;
 	u16 xi,yi,ww,hh;
 
+	if(page_image(GFX) && x == 0 && y == 0 && w == 240 && h == 160) {
+		plain_page(GFX);
+		return;
+	}
 	if(isDrawDirect)
 		p = VideoBuffer;
 	else
@@ -223,7 +249,5 @@ void DEBUG_printf(const char *format, ...)
 //---------------------------------------------------------------------------------
 void ShowbootProgress(char *str)
 {
-	u8 str_len = strlen(str); 	
-	Clear(60,160-15,120,15,gl_color_cheat_black,1);	
-	DrawHZText12(str,0,(240-str_len*6)/2,160-15,gl_color_text,1);	
+	ui_status(str);
 }

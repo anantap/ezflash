@@ -12,6 +12,7 @@
 
 #include "ff.h"
 #include "draw.h"
+#include "ui/ui.h"
 #include "ezkernel.h"
 #include "Ezcard_OP.h"
 #include "saveMODE.h"
@@ -87,15 +88,15 @@ u16 gl_sleep_on;
 u16 gl_cheat_on;
 
 //----------------------------------------
-u16 gl_color_selected 		= RGB(00,20,26);
-u16 gl_color_text 				= RGB(31,31,31);
-u16 gl_color_selectBG_sd 	= RGB(00,00,31);
-u16 gl_color_selectBG_nor = RGB(10,10,10);
-u16 gl_color_MENU_btn			= RGB(20,20,20);
-u16 gl_color_cheat_count  = RGB(00,31,00);
+u16 gl_color_selected 		= RGB(31,31,31);
+u16 gl_color_text 				= RGB(18,18,18);
+u16 gl_color_selectBG_sd 	= RGB(31,31,31);
+u16 gl_color_selectBG_nor = RGB(31,31,31);
+u16 gl_color_MENU_btn			= RGB(6,6,6);
+u16 gl_color_cheat_count  = RGB(31,31,31);
 u16 gl_color_cheat_black  = RGB(00,00,00);
-u16 gl_color_NORFULL      = RGB(31,00,00);
-u16 gl_color_btn_clean    = RGB(00,00,31);
+u16 gl_color_NORFULL      = RGB(31,13,12);
+u16 gl_color_btn_clean    = RGB(6,6,6);
 //******************************************************************************
 void delay(u32 R0)
 {
@@ -121,34 +122,28 @@ void wait_btn()
 //---------------------------------------------------------------------------------
 void Show_help_window()
 {
-	if(gl_select_lang == 0xE1E1)//english
-	{
-		DrawPic((u16*)gImage_English_manual, 240-70, 160-70, 70, 70, 0, 0, 1);//
+	static const char *const keys[] = { "START", "L + A", "L + START" };
+	const char *what[3];
+	what[0] = gl_START_help; what[1] = gl_L_A_help; what[2] = gl_LSTART_help;
+	ui_bg(0, 0, UI_W, UI_H);
+	for (int i = 0; i < 3; i++) {
+		int y = UI_LIST_Y + 8 + i * 24;
+		int kw = ui_text_width(&ui_font_small, keys[i]) + 12;
+		ui_rrect(UI_PAD + 4, y + 2, kw, 14, 7, UI_WHITE, 16);
+		ui_text_center(&ui_font_small, UI_PAD + 4 + kw / 2, y + 2 + (14 - ui_font_small.height) / 2, keys[i], UI_BLACK);
+		ui_text(&ui_font_body, 84, y + 2 + (14 - ui_font_body.height) / 2, what[i], UI_WHITE);
 	}
-	else{
-		DrawPic((u16*)gImage_Chinese_manual, 240-70, 160-70, 70, 70, 0, 0, 1);//
-	}
-	DrawHZText12("START  :",0,3,20, gl_color_selected,1);
-		DrawHZText12(gl_START_help,0,52,20, gl_color_text,1);
-		
-	DrawHZText12("SELECT :",0,3,35, gl_color_selected,1);
-		DrawHZText12(gl_SELECT_help,0,52,35, gl_color_text,1);
-		
-	DrawHZText12("L + A  :",0,3,50, gl_color_selected,1);
-		DrawHZText12(gl_L_A_help,0,52,50, gl_color_text,1);
-		
-	DrawHZText12("L+START:",0,3,65, gl_color_selected,1);
-		DrawHZText12(gl_LSTART_help,0,52,65, gl_color_text,1);	
-		
-	DrawHZText12(gl_online_manual,0,240-70-7,77, gl_color_text,1);
+	ui_present_all();
+	ui_top("Help", 0);
+	ui_hints("L|SETTINGS", 0);
 	while(1)
 	{
-		VBlankIntrWait(); 	
+		VBlankIntrWait();
 		scanKeys();
 		u16 keys = keysDown();
 		if (keys & KEY_L) {//return
 			return;
-		}		
+		}
 	}
 }
 //---------------------------------------------------------------------------------
@@ -170,622 +165,198 @@ void Get_file_size(u32 num,char*str)
 		}
 }
 //---------------------------------------------------------------------------------
-void Show_ICON_filename(u32 show_offset,u32 file_select,u32 haveThumbnail)
+//---------------------------------------------------------------------------------
+// The new menu (ui/): what the pages show, row by row.
+static u32 ui_cur_page = 0xFF;
+static TCHAR *ui_path;                  // main()'s currentpath
+static const char *ui_menu_title;
+static u32 recent_all, recent_sel, recent_top;
+
+// The card's top folder starts with a "Recently played" row: an entry in the
+// folder list whose name is this one byte.
+#define RECENT_MARK 1
+static int is_recent_row(u32 n) { return n < folder_total && pFolder[n].filename[0] == RECENT_MARK; }
+
+static int at_root(void) { return !ui_path || strcmp(ui_path, "/") == 0; }
+
+// The name SD list entry n shows: folders first, then files without extension.
+static void sd_name(u32 n, char *out, int size)
 {
-	u32 need_show_game;
-	u32 need_show_folder;
-	u32 line;
-	u32 char_num;
+	if (is_recent_row(n)) { strncpy(out, gl_recently_play, size - 1); out[size - 1] = 0; }
+	else if (n < folder_total) { strncpy(out, pFolder[n].filename, size - 1); out[size - 1] = 0; }
+	else ui_display_name(pFilename_buffer[n - folder_total].filename, out, size);
+}
 
-	if(show_offset >= folder_total)
-	{
-		need_show_folder = 0;
-	}
-	else
-	{
-		need_show_folder = folder_total-show_offset;
-		if(need_show_folder > 10)
-			need_show_folder = 10;
-	}
-	need_show_game = 10-need_show_folder;
-	if(need_show_game > game_total_SD)
-		need_show_game = game_total_SD;
+static void sd_row(u32 show_offset, u32 line, u32 file_select, int scroll)
+{
+	u32 n = show_offset + line;
+	if (n >= folder_total + game_total_SD) { ui_row_clear(line); return; }
+	char name[100];
+	sd_name(n, name, sizeof name);
+	ui_row(line, name, 0, line == file_select, scroll);
+}
 
+static void size_text(u32 bytes, char *out)
+{
+	if (bytes >= 1 << 20) sprintf(out, "%lu MB", bytes >> 20);
+	else sprintf(out, "%lu KB", (bytes + 1023) >> 10);
+}
 
-	u32 y_offset= 20;
-	u16 name_color = gl_color_text;
+static void nor_row(u32 show_offset, u32 line, u32 file_select)
+{
+	u32 n = show_offset + line;
+	if (n >= game_total_NOR) { ui_row_clear(line); return; }
+	char name[100], sz[16];
+	ui_display_name(pNorFS[n].filename, name, sizeof name);
+	size_text(pNorFS[n].filesize, sz);
+	ui_row(line, name, sz, line == file_select, 0);
+}
 
-	for(line=0;line<need_show_folder;line++)
-	{
-		if(haveThumbnail)
-		{
-			if(line>3){
-				char_num = 17;
-			}
-			else{
-				char_num = 32;
-			}
-		}
-		else{
-			char_num = 32;
-		}
-		
-		if(line== file_select)
-		{			
-			Clear(17,20 + file_select*14,(char_num == 17)?(17*6+1):(240-17),13,gl_color_selectBG_sd,1);
-		}
-
-		DrawPic((u16*)(gImage_icons+0*16*14*2),
-			0,
-			y_offset + line*14,
-			16,
-			14,
-			1,
-			gl_color_text,
-			1);
-
-		DrawHZText12(pFolder[show_offset+line].filename, char_num, 1+16, y_offset + line*14, name_color,1);
-					
-		if((haveThumbnail==1)&&(line>3))
-		{}
-		else
-		{
-			char msg[20];
-			sprintf(msg,"%s","DIR");
-			DrawHZText12(msg,0,221,y_offset + line*14, name_color,1);
-		}
-	}
-
-
-	u32 offset=0;
-	u32 strlen8;
-	TCHAR *pfilename;
-	if(show_offset >= folder_total)
-		offset = show_offset - folder_total;
-									
-	for(line=need_show_folder;line < need_show_folder+need_show_game;line++)
-	{
-		if(haveThumbnail)
-		{
-			if(line>3){
-				char_num = 17;
-			}
-			else{
-				char_num = 32;
-			}
-		}
-		else{
-			char_num = 32;
-		}
-		
-		if(line== file_select)
-		{
-			Clear(17,20 + file_select*14,(char_num == 17)?(17*6+1):(240-17),13,gl_color_selectBG_sd,1);
-		}
-
-		u32 showy = y_offset +(line)*14;
-		pfilename = pFilename_buffer[offset+line-need_show_folder].filename;
-		strlen8 = strlen(pfilename) ;
-		u16* icon; 
-		if(!strcasecmp(&(pfilename[strlen8-3]), "gba"))
-		{
-			icon = (u16*)(gImage_icons+1*16*14*2);
-		}	
-		else if(!strcasecmp(&(pfilename[strlen8-3]), "gbc"))
-		{
-			icon = (u16*)(gImage_icon_GB);
-		}
-		else if(!strcasecmp(&(pfilename[strlen8-2]), "gb"))
-		{
-			icon = (u16*)(gImage_icon_GB);
-		}
-		else if(!strcasecmp(&(pfilename[strlen8-3]), "nes"))
-		{
-			icon = (u16*)(gImage_icon_FC);
-		}
-		else 
-		{
-			icon = (u16*)(gImage_icons+2*16*14*2);
-		}	
-		DrawPic(icon,
-			0,
-			showy,
-			16,
-			14,
-			1,
-			gl_color_text,
-			1);
-
-		DrawHZText12(pFilename_buffer[offset+line-need_show_folder].filename, char_num, 1+16, showy, name_color,1);
-		if((haveThumbnail==1)&&(line>3))
-		{}
-		else
-		{		
-			char msg[20];
-			Get_file_size(offset+line-need_show_folder,msg);
-			DrawHZText12(msg,0,208,showy, name_color,1);
-		}
+// A list page: black, and the top line with where we are.
+void Show_page(u32 page)
+{
+	char t[64];
+	ui_cur_page = page;
+	ui_bg(0, 0, UI_W, UI_H);
+	ui_present_all();
+	if (page == NOR_list) {
+		u32 used = 0;
+		for (u32 i = 0; i < game_total_NOR; i++) used += pNorFS[i].filesize;
+		if (game_total_NOR) sprintf(t, "NOR  %lu MB used", used >> 20);
+		else strcpy(t, "NOR");
+		ui_top(t, 0);
+	} else if (at_root()) ui_top("SD", 0);
+	else {
+		const char *slash = strrchr(ui_path, '/');
+		ui_top(slash ? slash + 1 : ui_path, 0);
 	}
 }
-//---------------------------------------------------------------------------------
-void IWRAM_CODE Refresh_filename(u32 show_offset,u32 file_select,u32 updown,u32 haveThumbnail)
+
+// Full-screen menus: the game's name on top, a plain list.
+static void menu_page(void)
 {
-	u32 need_show_game;
-	u32 need_show_folder;
-	char msg[20];
-	u32 y_offset= 20;	
-		
-	u32 char_num1;
-	u32 char_num2;
-	u32 clean_len1;
-	u32 clean_len2;
-	
-	if(show_offset >= folder_total)
-	{
-		need_show_folder = 0;
-	}
-	else
-	{
-		need_show_folder = folder_total-show_offset;
-		if(need_show_folder > 10)
-			need_show_folder = 10;
-	}
-	need_show_game = 10-need_show_folder;
-	if(need_show_game > game_total_SD)
-		need_show_game = game_total_SD;
-
-	u32 offset=0;
-	if(show_offset >= folder_total)
-		offset = show_offset - folder_total;
-
-	u16 name_color1;
-	//u16 name_color2;
-	u32 xx1;
-	u32 xx2;
-	u32 showy1;
-	u32 showy2;
-
-	if(haveThumbnail)
-	{
-		switch(file_select)
-		{
-			case 0:
-			case 1:
-			case 2:
-				char_num1 = 32;
-				char_num2 = 32;
-				clean_len1 = 240-17;
-				clean_len2 = 240-17;
-				break;
-			case 3:
-				if(updown ==3){
-					char_num1 = 32;
-					char_num2 = 17;
-					clean_len1 = 240-17;
-					clean_len2 = 17*6+1;
-				}
-				else{
-					char_num1 = 32;
-					char_num2 = 32;
-					clean_len1 = 240-17;
-					clean_len2 = 240-17;
-				}
-				break;	
-			case 4:
-				if(updown ==2){
-					char_num1 = 32;
-					char_num2 = 17;
-					clean_len1 = 240-17;
-					clean_len2 = 17*6+1;
-				}
-				else{
-					char_num1 = 17;
-					char_num2 = 17;
-					clean_len1 = 17*6+1;
-					clean_len2 = 17*6+1;
-				}	
-				break;
-			case 5:
-				if(updown ==2){
-					char_num1 = 17;
-					char_num2 = 17;
-					clean_len1 = 240-17;
-					clean_len2 = 17*6+1;
-				}
-				else{
-					char_num1 = 17;
-					char_num2 = 17;
-					clean_len1 = 17*6+1;
-					clean_len2 = 17*6+1;
-				}	
-				break;
-			default:
-				char_num1 = 17;
-				char_num2 = 17;
-				clean_len1 = 17*6+1;
-				clean_len2 = 17*6+1;	
-				break;
-		}
-	}
-	else{
-		char_num1 = 32;
-		char_num2 = 32;
-		clean_len1 = 240-17;
-		clean_len2 = 240-17;
-	}
-		
-
-	name_color1 = gl_color_text;
-	//name_color2 = 0x7FFF;
-	if(updown ==2) //down
-	{
-		xx1 = file_select-1;
-		xx2 = file_select;
-		showy1 = y_offset +(file_select-1)*14;
-		showy2 = y_offset +(file_select)*14;
-		ClearWithBG((u16*)gImage_SD,17, 20 + xx1*14, clean_len1, 13, 1);
-		Clear(17,20 + xx2*14,clean_len2,13,gl_color_selectBG_sd,1);
-	}
-	else// if(updown ==3)//up
-	{
-		xx1 = file_select;
-		xx2 = file_select+1;
-		showy1 = y_offset +(file_select)*14;
-		showy2 = y_offset +(file_select+1)*14;	
-		Clear(17,20 + xx1*14,clean_len1,13,gl_color_selectBG_sd,1);	
-		ClearWithBG((u16*)gImage_SD,17, 20 + xx2*14,clean_len2, 13, 1);	
-	}
-
-	if((file_select == (need_show_folder-1)) && (updown ==3))
-	{
-		DrawHZText12(pFolder[show_offset+xx1].filename, char_num1, 1+16, showy1, name_color1,1);
-		DrawHZText12(pFilename_buffer[0].filename, char_num2, 1+16, showy2, name_color1,1);
-		
-		if(char_num1==32){
-			sprintf(msg,"%s","DIR");
-			DrawHZText12(msg,0,221,showy1, name_color1,1);
-		}
-		if(char_num2==32){
-			Get_file_size(0,msg);
-			DrawHZText12(msg,0,208,showy2, name_color1,1);			
-		}
-	}
-	else if(file_select < need_show_folder)
-	{
-		DrawHZText12(pFolder[show_offset+xx1].filename, char_num1, 1+16, showy1, name_color1,1);
-		DrawHZText12(pFolder[show_offset+xx2].filename, char_num2, 1+16, showy2, name_color1,1);
-
-		sprintf(msg,"%s","DIR");
-		if(char_num1==32){
-			DrawHZText12(msg,0,221,showy1, name_color1,1);			
-		}
-		if(char_num2==32){
-			DrawHZText12(msg,0,221,showy2, name_color1,1);
-		}
-	}
-	else if((file_select == need_show_folder)&& (updown ==2))
-	{
-		DrawHZText12(pFolder[show_offset+xx1].filename,char_num1, 1+16, showy1, name_color1,1);
-		DrawHZText12(pFilename_buffer[0].filename, char_num2, 1+16, showy2, name_color1,1);
-		
-		if(char_num1==32){
-			sprintf(msg,"%s","DIR");			
-			DrawHZText12(msg,0,221,showy1, name_color1,1);			
-		}
-		if(char_num2==32){
-			Get_file_size(0,msg);
-			DrawHZText12(msg,0,208,showy2, name_color1,1);
-		}
-	}
-	else
-	{
-		DrawHZText12(pFilename_buffer[offset+xx1-need_show_folder].filename, char_num1, 1+16, showy1, name_color1,1);
-		DrawHZText12(pFilename_buffer[offset+xx2-need_show_folder].filename, char_num2, 1+16, showy2, name_color1,1);
-
-		if(char_num1==32){
-			Get_file_size(offset+xx1-need_show_folder,msg);
-			DrawHZText12(msg,0,208,showy1, name_color1,1);		
-		}
-		if(char_num2==32){
-			Get_file_size(offset+xx2-need_show_folder,msg);
-			DrawHZText12(msg,0,208,showy2, name_color1,1);
-		}
+	char t[100];
+	ui_display_name(ui_menu_title, t, sizeof t);
+	ui_bg(0, 0, UI_W, UI_H);
+	ui_present_all();
+	ui_top(t, 1);
+}
+//---------------------------------------------------------------------------------
+void Show_ICON_filename(u32 show_offset,u32 file_select,u32 haveThumbnail)
+{
+	(void)haveThumbnail;
+	if (!(folder_total + game_total_SD)) { ui_list_empty("Nothing in this folder"); return; }
+	for (u32 line = 0; line < UI_ROWS; line++) sd_row(show_offset, line, file_select, 0);
+}
+//---------------------------------------------------------------------------------
+void Refresh_filename(u32 show_offset,u32 file_select,u32 updown,u32 haveThumbnail)
+{
+	(void)haveThumbnail;
+	if (updown == 2) {        // moved down: the row above and this one
+		if (file_select) sd_row(show_offset, file_select - 1, file_select, 0);
+		sd_row(show_offset, file_select, file_select, 0);
+	} else {                  // moved up: this row and the one below
+		sd_row(show_offset, file_select, file_select, 0);
+		if (file_select + 1 < UI_ROWS) sd_row(show_offset, file_select + 1, file_select, 0);
 	}
 }
 //---------------------------------------------------------------------------------
 void Show_ICON_filename_NOR(u32 show_offset,u32 file_select)
 {
-	int need_show;
-	int line;
-	char msg[20];
-	u16 name_color = gl_color_text;	
-	u32 y_offset= 20;	
-	u32 char_num=32;
-	
-	if(game_total_NOR<10)
-		need_show = game_total_NOR;
-	else
-		need_show = 10;
-
-	for(line=0;line<need_show;line++)
-	{
-		if(line== file_select){
-			Clear(17,20 + file_select*14,240-17,13,gl_color_selectBG_nor,1);
-		}		
-
-		DrawPic((u16*)gImage_nor_icon/*(gImage_icons+2*16*14*2)*/,
-			0,
-			y_offset + line*14,
-			16,
-			14,
-			1,
-			gl_color_text,
-			1);
-
-		DrawHZText12(pNorFS[show_offset+line].filename, char_num, 1+16, y_offset + line*14, name_color,1);	
-		sprintf(msg,"%4luM",pNorFS[show_offset+line].filesize >>20 );
-		DrawHZText12(msg,0,208,y_offset + line*14, name_color,1);
-
-	}
+	if (!game_total_NOR) { ui_list_empty("No games in NOR yet"); return; }
+	for (u32 line = 0; line < UI_ROWS; line++) nor_row(show_offset, line, file_select);
 }
 //---------------------------------------------------------------------------------
 void Refresh_filename_NOR(u32 show_offset,u32 file_select,u32 updown)
 {
-	char msg[20];
-	u16 name_color1;
-	u32 xx1;
-	u32 xx2;
-	u32 showy1;
-	u32 showy2;
-	u32 y_offset= 20;
-	u32 char_num;
-	u32 clean_len;
-	
-	char_num = 32;
-	clean_len = 240-17;
-	
-	name_color1 = gl_color_text;
-
-	if(updown ==2) //down
-	{
-		xx1 = file_select-1;
-		xx2 = file_select;
-		showy1 = y_offset +(file_select-1)*14;
-		showy2 = y_offset +(file_select)*14;
-		ClearWithBG((u16*)gImage_NOR,17, 20 + xx1*14, clean_len, 13, 1);
-		Clear(17,20 + xx2*14,clean_len,13,gl_color_selectBG_nor,1);
+	if (updown == 2) {
+		if (file_select) nor_row(show_offset, file_select - 1, file_select);
+		nor_row(show_offset, file_select, file_select);
+	} else {
+		nor_row(show_offset, file_select, file_select);
+		if (file_select + 1 < UI_ROWS) nor_row(show_offset, file_select + 1, file_select);
 	}
-	else //if(updown ==3)//up
-	{
-		xx1 = file_select;
-		xx2 = file_select+1;
-		showy1 = y_offset +(file_select)*14;
-		showy2 = y_offset +(file_select+1)*14;
-		Clear(17,20 + xx1*14,clean_len,13,gl_color_selectBG_nor,1);
-		ClearWithBG((u16*)gImage_NOR,17, 20 + xx2*14,clean_len, 13, 1);
-	}
-
-	DrawHZText12(pNorFS[show_offset+xx1].filename, char_num, 1+16, showy1, name_color1,1);
-	DrawHZText12(pNorFS[show_offset+xx2].filename, char_num, 1+16, showy2, name_color1,1);
-
-	sprintf(msg,"%4luM",(pNorFS[show_offset+xx1].filesize) >>20 );
-	DrawHZText12(msg,0,208,showy1, name_color1,1);
-	sprintf(msg,"%4luM",(pNorFS[show_offset+xx2].filesize) >>20 );
-	DrawHZText12(msg,0,208,showy2, name_color1,1);
-
 }
 //---------------------------------------------------------------------------------
 void Show_game_num(u32 count,u32 list)
 {
-	char msg[20];
-	if(list==0){
-		if(game_total_SD+folder_total==0)
-			count = 0;
-		sprintf(msg,"[%03lu/%03lu]",count,game_total_SD+folder_total);
-	}
-	else{
-		if(game_total_NOR==0)
-			count = 0;
-		sprintf(msg,"[%03lu/%03lu]",count,game_total_NOR);
-	}
-	DrawHZText12(msg,0,185,3, gl_color_text,1);
+	(void)count;
+	if (list == NOR_list) ui_hints("L|SD|R|SETTINGS", game_total_NOR ? "A|OPEN" : 0);
+	else if (at_root()) ui_hints("R|NOR", (folder_total + game_total_SD) ? "A|OPEN" : 0);
+	else ui_hints("R|NOR", (folder_total + game_total_SD) ? "B|BACK|A|OPEN" : "B|BACK");
 }
 //---------------------------------------------------------------------------------
+// Scrolls the selected name through its pill when it doesn't fit: waits a
+// second, moves a pixel each loop, then waits at the start again.
 void Filename_loop(u32 shift,u32 show_offset,u32 file_select,u32 haveThumbnail)
 {
-	u32 need_show_folder;
-	//u32 line;
-	u32 char_num;	
-	u32 y_offset= 20;	
-	int namelen;
-	static u32 orgtt = 123455;
-	u32 timeout = 20;
-	//u8 dwName=0;	
-	u8 msg[128];
-	u8 temp_filename[100];
-	
-	if(shift > timeout)
-	{
-		if(show_offset >= folder_total)
-		{
-			need_show_folder = 0;
-		}
-		else
-		{
-			need_show_folder = folder_total-show_offset;
-			if(need_show_folder > 10)
-				need_show_folder = 10;
-		}
-
-		if(haveThumbnail)
-		{
-			if(file_select>3){
-				char_num = 17;
-			}
-			else{
-				char_num = 33;
-			}
-		}
-		else{
-			char_num = 33;
-		}
-
-		
-		u32 offset=0;
-		if(show_offset >= folder_total)
-			offset = show_offset - folder_total;
-
-		if(file_select < need_show_folder)
-		{
-			strncpy(temp_filename,pFolder[show_offset+file_select].filename , 100 );
-		
-		}
-		else
-		{
-			strncpy(temp_filename,pFilename_buffer[offset+file_select-need_show_folder].filename , 100 );		
-		}
-		
-		namelen = strlen(temp_filename);
-		if(namelen >(char_num-1) ) 
-		{
-			u32  tt = ((shift-timeout)/8)% (namelen);
-			if(orgtt!= tt )
-			{	
-				orgtt = tt ;
-				sprintf(msg,"%s   ",temp_filename + tt);
-				strncpy(msg+strlen(msg) ,temp_filename , 128 - strlen(msg) );
-				if(temp_filename[tt] > 0x80)
-				{						
-					if(dwName)
-					{
-						msg[0] = 0x20;
-						dwName = 0;
-					}
-					else
-						dwName = 1;
-				}
-				else
-					dwName = 0;
-					
-				Clear(17,20 + file_select*14,(char_num)*6,13,gl_color_selectBG_sd,1);	
-				DrawHZText12(msg, char_num-1, 1+16, y_offset + file_select*14, gl_color_text,1);
-			}	
-		}
-	}		
+	static int last;
+	const u32 pause = 30;
+	(void)haveThumbnail;
+	if (shift <= pause) { last = 0; return; }
+	u32 n = show_offset + file_select;
+	if (n >= folder_total + game_total_SD) return;
+	char name[100];
+	sd_name(n, name, sizeof name);
+	if (ui_row_fits(name, 0)) return;
+	int cycle = ui_text_width(&ui_font_bold, name) + 28;
+	int t = (shift - pause) % (cycle + pause);
+	int scroll = t < cycle ? t : 0;
+	if (scroll == last) return;
+	last = scroll;
+	ui_row(file_select, name, 0, 1, scroll);
 }
 //---------------------------------------------------------------------------------
 void Show_MENU_btn()
 {
-	char msg[30];
-	Clear(60,118-1,55,14,gl_color_MENU_btn,1);
-	Clear(125,118-1,55,14,gl_color_MENU_btn,1);
-	sprintf(msg,"%s",gl_menu_btn);
-	DrawHZText12(msg,0,60,118, gl_color_text,1);
+	ui_hints(0, "B|BACK|A|OKAY");
 }
 //---------------------------------------------------------------------------------
 void Show_MENU(u32 menu_select,PAGE_NUM page,u32 havecht,u32 Save_num,u32 is_menu)
 {
-	int line;
-	u32 y_offset= 30;
-	u16 name_color;
-	char msg[30];
-	
-	u32 linemax = (page==NOR_list)?3:(5+havecht);
-	if(is_menu){
-		linemax = 1;
-	}
-		
-	for(line=0;line<linemax;line++)
-	{		
-		if(line== menu_select){
-			name_color = gl_color_selected;
-		}
-		else if(line == 5)
-		{
-			if(havecht==1 && gl_cheat_on==0)
-			{
-				name_color = gl_color_MENU_btn;
-			}
-			else if(gl_cheat_count)
-			{
-				name_color = gl_color_cheat_count;
-			}
-			else{
-				name_color = gl_color_text;
-			}			
-		}				
-		else{
-			name_color = gl_color_text;
-		}
-
-		if(page==NOR_list)
-			DrawHZText12(gl_nor_op[line], 32, 60, y_offset + line*14, name_color,1);
-		else
-		{
-			if(line == 5)//cheat
-			{
-				sprintf(msg,"%s(%d)",gl_rom_menu[line],gl_cheat_count);
-				DrawHZText12(msg, 32, 60, y_offset + line*14, name_color,1);
-			}
-			else{
-				DrawHZText12(gl_rom_menu[line], 32, 60, y_offset + line*14, name_color,1);
-							
-				if(line == 4)//save tpye
-				{				
-					switch(Save_num)
-					{
-						case 1:sprintf(msg,"%s","<  SRAM  >");//0x11
-							break;
-						case 2:sprintf(msg,"%s","<EEPROM8K>");//0x22
-							break;
-						case 3:sprintf(msg,"%s","<EEPROM512>");//0x23
-							break;				
-						case 4:sprintf(msg,"%s","<FLASH64 >");//0x32
-							break;
-						case 5:sprintf(msg,"%s","<FLASH128>");//0x31
-							break;	
-						case 0:	
-						default:	
-							sprintf(msg,"%s",     "<  AUTO  >");	
-							break;			
-						
-					}
-					//ClearWithBG((u16*)gImage_MENU -64,60+60, y_offset + line*14, 10*6, 13, 1);
-					DrawHZText12(msg, 32, 60+54, y_offset + line*14, name_color,1);					
-				}
-			}
-		}
+	static const char *const save_names[] = { "Auto", "SRAM", "EEPROM 8K", "EEPROM 512", "Flash 64K", "Flash 128K" };
+	u32 linemax;
+	if (page == NOR_list) linemax = 3;
+	else linemax = 5 + (havecht && gl_cheat_on);     // cheats only when they can be opened
+	if (is_menu) linemax = 1;                         // GB and NES games: play only
+	for (u32 line = 0; line < UI_ROWS; line++) {
+		if (line >= linemax) { ui_row_clear(line); continue; }
+		char value[24] = "";
+		const char *label = (page == NOR_list) ? gl_nor_op[line] : gl_rom_menu[line];
+		if (page != NOR_list && line == 4)
+			sprintf(value, "< %s >", save_names[Save_num <= 5 ? Save_num : 0]);
+		if (page != NOR_list && line == 5 && gl_cheat_count)
+			sprintf(value, "%d on", gl_cheat_count);
+		ui_row(line, label, value, line == menu_select, 0);
 	}
 }
 //------------------------------------------------------------------
+// One row of the recently played list: the game's name without its folder.
+static void recent_row(u32 line)
+{
+	u32 n = recent_top + line;
+	if (n >= recent_all) { ui_row_clear(line); return; }
+	char *path = (char *)p_recently_play[n];
+	char *slash = strrchr(path, '/');
+	char name[100];
+	ui_display_name(slash ? slash + 1 : path, name, sizeof name);
+	ui_row(line, name, 0, n == recent_sel, 0);
+}
+
+static void recent_draw(void)
+{
+	ui_bg(0, 0, UI_W, UI_H);
+	ui_present_all();
+	ui_top(gl_recently_play, 1);
+	if (!recent_all) ui_list_empty(gl_no_game_played);
+	else for (u32 line = 0; line < UI_ROWS; line++) recent_row(line);
+	ui_hints(0, recent_all ? "B|BACK|A|PLAY" : "B|BACK");
+}
+
 void Show_game_name(u32 total,u32 Select)
 {
-	u32 need_show;	
-	u32 line;
-	
-	char msg[256];
-	
-	u32 X_offset=1;
-	u32 Y_offset=20;
-	u32 line_x = 14;
-	//u32 str_len;
-	u16 name_color;
-	
-	if(total<10)
-		need_show = total;
-	else
-		need_show = 10;
-	for(line=0;line<need_show;line++)
-	{
-		if(line== Select)
-			name_color = gl_color_selected;
-		else
-			name_color = gl_color_text;
-			
-		sprintf(msg,"%s",&(p_recently_play[line]) );				
-		DrawHZText12(msg,39,X_offset,Y_offset+line*line_x, name_color,1);					
-			
-	}		
+	(void)total; (void)Select;
+	recent_draw();
 }
 //---------------------------------------------------------------------------------
 u32  get_count(void)
@@ -816,71 +387,34 @@ u32  get_count(void)
 //---------------------------------------------------------------------------------
 u32 show_recently_play(void)
 {
-	u32 res;
-	u32 all_count=0;
-	u32 Select = 0;
-	u32 re_show = 1;
-	u32 return_val=0xBB;
-	u32 firsttime = 1;
-	
-	DrawPic((u16*)gImage_RECENTLY, 0, 0, 240, 160, 0, 0, 1);
-	DrawHZText12(gl_recently_play,0,(240-strlen(gl_recently_play)*6)/2,4, gl_color_text,1);//TITLE
-	
-	all_count = get_count();	
-	if(all_count)
-	{				
-		setRepeat(15,1);		
-		while(1)
-		{
-			VBlankIntrWait();
-			VBlankIntrWait();	
-					
-			if(re_show)
-			{
-				Show_game_name(all_count,Select);
-				re_show = 0;
-			}						
-			scanKeys();
-			u16 keysrepeat = keysDownRepeat();	
-			u16 keysup = keysUp();
-			if (keysrepeat & KEY_DOWN) {
-				if(Select < (all_count-1)){
-					Select++;
-					re_show=1;
-				}		
-			}
-			else if(keysrepeat & KEY_UP){					
-				if(Select){
-					Select--;
-					re_show=1;
-				}
-			}
-			else if(keysup & KEY_B){	
-				return_val = 0xBB;				
-				break;
-			}
-			else if(keysup & KEY_A){					
-	 			return_val = Select;	 				
-	 			break;
-			}						
+	u32 return_val = 0xBB;
+	recent_all = get_count();
+	recent_sel = recent_top = 0;
+	recent_draw();
+	setRepeat(15,1);
+	while(1)
+	{
+		VBlankIntrWait();
+		VBlankIntrWait();
+		scanKeys();
+		u16 keysrepeat = keysDownRepeat();
+		u16 keysup = keysUp();
+		u16 keysdown = keysDown();             // A on press: it may still be held from opening the list
+		u32 old = recent_sel, old_top = recent_top;
+		if ((keysrepeat & KEY_DOWN) && recent_sel + 1 < recent_all) recent_sel++;
+		else if ((keysrepeat & KEY_UP) && recent_sel) recent_sel--;
+		else if (keysup & KEY_B) break;
+		else if ((keysdown & KEY_A) && recent_all) { return_val = recent_sel; break; }
+		if (recent_sel < recent_top) recent_top = recent_sel;
+		if (recent_sel >= recent_top + UI_ROWS) recent_top = recent_sel - UI_ROWS + 1;
+		if (recent_top != old_top) for (u32 line = 0; line < UI_ROWS; line++) recent_row(line);
+		else if (recent_sel != old) {
+			recent_row(old - recent_top);
+			recent_row(recent_sel - recent_top);
 		}
+		ShowTime(SD_list, 1);
 	}
-	else{
-		
-		DrawHZText12(gl_no_game_played,0,1,20, gl_color_text,1);		
-		while(1)
-		{
-			VBlankIntrWait();
-			VBlankIntrWait();	
-			scanKeys();
-			u16 keysup = keysUp();
-			if(keysup & KEY_B){	
-				return_val = 0xBB;				
-				break;
-			}
-		}
-		
-	}
+	ui_cur_page = 0xFF;                    // the list page needs drawing again
 	return return_val;
 }
 //------------------------------------------------------------------
@@ -1169,16 +703,13 @@ u32 IWRAM_CODE Loadfile2PSRAM(TCHAR *filename)
 	res = f_open(&gfile, filename, FA_READ);
 	if(res == FR_OK)
 	{
-		filesize = f_size(&gfile);		
-		Clear(60,160-15,120,15,gl_color_cheat_black,1);	
-		DrawHZText12(gl_writing,0,78,160-15,gl_color_text,1);	
+				filesize = f_size(&gfile);	
 
 		f_lseek(&gfile, 0x0000);
 		for(blocknum=0x0000;blocknum<filesize;blocknum+=0x20000)
 		{		
-			sprintf(msg,"%luMb",(blocknum)/0x20000);
-			Clear(78+54,160-15,110,15,gl_color_cheat_black,1);
-			DrawHZText12(msg,0,78+54,160-15,gl_color_text,1);
+						sprintf(msg,"%lu / %lu Mbit",(blocknum)/0x20000,filesize/0x20000);
+			ui_progress(blocknum, filesize, msg);
 			f_read(&gfile, pReadCache, 0x20000, &ret);//pReadCache max 0x20000 Byte
 			
 			if((gl_reset_on==1) || (gl_rts_on==1) || (gl_sleep_on==1) || (gl_cheat_on==1))		    
@@ -1272,29 +803,16 @@ void CheckSwitch(void)
 void ShowTime(u32 page_num ,u32 page_mode)
 {
 	u8 datetime[3];
-	char msgtime[50];
-	//get time
+	(void)page_num; (void)page_mode;
 	rtc_enable();
 	rtc_gettime(datetime);
 	rtc_disenable();
 	delay(5);
-	
-	if(page_mode==0x1)
-		ClearWithBG((u16*)gImage_RECENTLY,80, 3, 80, 13, 1);	
-	else if(page_num==SD_list)
-		ClearWithBG((u16*)gImage_SD,100, 3, 50, 13, 1);
-	else if (page_num==NOR_list)
-		ClearWithBG((u16*)gImage_NOR,100, 3, 50, 13, 1);
-	 
 	u8 HH = UNBCD(datetime[0]&0x3F);
 	u8 MM = UNBCD(datetime[1]&0x7F);
-	u8 SS = UNBCD(datetime[2]&0x7F);
 	if(HH >23)HH=0;
 	if(MM >59)MM=0;
-	if(SS >59)SS=0;
-	
-	sprintf(msgtime,"%02u:%02u:%02u",HH,MM,SS);
-	DrawHZText12(msgtime,0,100,3,gl_color_text,1);
+	ui_clock(HH, MM, 0);
 }
 //---------------------------------------------------------------
 u32 IWRAM_CODE LoadEMU2PSRAM(TCHAR *filename,u32 is_EMU)
@@ -1353,15 +871,13 @@ u32 IWRAM_CODE LoadEMU2PSRAM(TCHAR *filename,u32 is_EMU)
 		//new goomba.h get from https://github.com/Sterophonick/SimpleLight/tree/master/emusrc/goombacolor
 		//thank you for Sterophonick changes it
 			
-		Clear(60,160-15,120,15,gl_color_cheat_black,1);	
-		DrawHZText12(gl_writing,0,78,160-15,gl_color_text,1);	
+			
 
 		f_lseek(&gfile, 0x0000);
 		for(blocknum=0x0000;blocknum<filesize;blocknum+=0x20000)
 		{		
-			sprintf(msg,"%luMb",(blocknum)/0x20000);
-			Clear(78+54,160-15,110,15,gl_color_cheat_black,1);
-			DrawHZText12(msg,0,78+54,160-15,gl_color_text,1);
+						sprintf(msg,"%lu Mbit",(blocknum)/0x20000);
+			ui_progress(blocknum, filesize, msg);
 			//f_lseek(&gfile, blocknum);
 			f_read(&gfile, pReadCache, 0x20000, &ret);//pReadCache max 0x20000 Byte
 						
@@ -1477,30 +993,26 @@ u32 Load_Thumbnail(TCHAR *pfilename_pic)
 }
 //---------------------------------------------------------------------------------
 //Delete file
-void SD_list_L_START(show_offset,file_select,folder_total)
+void SD_list_L_START(u32 show_offset,u32 file_select,u32 folder_total)
 {
-	u32 res;
-	
-	DrawPic((u16*)gImage_MENU, 56, 25, 128, 110, 0, 0, 1);//show menu pic		
-	Show_MENU_btn();
-
-	DrawHZText12(gl_LSTART_help,0,60,60,gl_color_text,1);//use sure?gl_LSTART_help
-	DrawHZText12(pFilename_buffer[show_offset+file_select-folder_total].filename,20,60,75,0x7fff,1);//file name
-	DrawHZText12(gl_formatnor_info,5,60,90,gl_color_text,1);//use sure?
+	char name[100];
+	ui_display_name(pFilename_buffer[show_offset+file_select-folder_total].filename, name, sizeof name);
+	ui_confirm(gl_LSTART_help, name, "Delete this file from the SD card?", "B|CANCEL|A|DELETE");
 	while(1){
 		VBlankIntrWait();
 		scanKeys();
 		u16 keysdown  = keysDown();
 		if (keysdown & KEY_A) {
-			TCHAR *pdelfilename;			
-			pdelfilename = pFilename_buffer[show_offset+file_select-folder_total].filename;	
-			res = f_unlink(pdelfilename);	
+			TCHAR *pdelfilename;
+			pdelfilename = pFilename_buffer[show_offset+file_select-folder_total].filename;
+			f_unlink(pdelfilename);
 			break;
 		}
 		else if(keysdown & KEY_B){
 			break;
 		}
-	}	
+	}
+	ui_cur_page = 0xFF;
 }
 //---------------------------------------------------------------------------------
 u32 Check_file_type(TCHAR *pfilename)
@@ -1531,39 +1043,21 @@ u32 Check_file_type(TCHAR *pfilename)
 //---------------------------------------------------------------------------------
 void Show_error_num(u8 error_num)
 {
-	char msg[50];
-
-	ClearWithBG((u16*)gImage_SD,90, 2, 90, 13, 1);
+	const char *msg;
 	switch(error_num)
 	{
-		case 0x0:
-			sprintf(msg,"%s",gl_error_0);
-			break;
-		case 0x1:
-			sprintf(msg,"%s",gl_error_1);
-			break;
-		case 0x2:
-			sprintf(msg,"%s",gl_error_2);
-			break;
-		case 0x3:
-			sprintf(msg,"%s",gl_error_3);
-			break;
-		case 0x4:
-			sprintf(msg,"%s",gl_error_4);
-			break;
-		case 0x5:
-			sprintf(msg,"%s",gl_error_5);
-			break;
-		case 0x6:
-			sprintf(msg,"%s",gl_error_6);
-			break;
-		default:
-			sprintf(msg,"%s","error?");
-			break;				
+		case 0x0: msg = gl_error_0; break;
+		case 0x1: msg = gl_error_1; break;
+		case 0x2: msg = gl_error_2; break;
+		case 0x3: msg = gl_error_3; break;
+		case 0x4: msg = gl_error_4; break;
+		case 0x5: msg = gl_error_5; break;
+		case 0x6: msg = gl_error_6; break;
+		default: msg = "Error"; break;
 	}
-
-	DrawHZText12(msg,0,90,2, RGB(31,00,00),1);
+	ui_toast(msg, UI_BAD);
 	wait_btn();
+	ui_cur_page = 0xFF;
 }
 //---------------------------------------------------------------------------------
 //---------------------------------------------------------------------------------
@@ -1606,26 +1100,25 @@ int main(void) {
 		Check_FW_update(Current_FW_ver,Built_in_ver);
 	}
 	
-	DrawPic((u16*)gImage_splash, 0, 0, 240, 160, 0, 0, 1);	
+		ui_boot(0);
 	CheckLanguage();	
 	CheckSwitch();
 
 	res = f_mount(&EZcardFs, "", 1);
 	if( res != FR_OK)
 	{
-		DrawHZText12(gl_init_error,0,2,20, gl_color_text,1);
-		DrawHZText12(gl_power_off,0,2,33, gl_color_text,1);
+				ui_message(gl_init_error, gl_power_off, UI_BAD);
 		while(1);
 	}
 	else
 	{
-		DrawHZText12(gl_init_ok,0,2,20, gl_color_text,1);
-		DrawHZText12(gl_Loading,0,2,33, gl_color_text,1);
+				ui_boot(gl_Loading);
 	}
 	VBlankIntrWait();	
 
 	f_chdir("/");
-	TCHAR currentpath[MAX_path_len];
+		TCHAR currentpath[MAX_path_len];
+	ui_path = currentpath;
 	memset(currentpath,00,MAX_path_len);
 	memset(currentpath_temp,0x00,MAX_path_len);
 	folder_select = 1;
@@ -1682,8 +1175,18 @@ refind_file:
 		
 		game_folder_total = folder_total + game_total_SD;
 		
-		Sort_folder(folder_total);//folder
+				Sort_folder(folder_total);//folder
 		Sort_file(game_total_SD);//file
+
+		// "Recently played" is the first row of the card's top folder
+		if(strcmp(currentpath,"/")==0 && folder_total < MAX_folder)
+		{
+			memmove(&pFolder[1], &pFolder[0], folder_total*sizeof(FM_Folder_FS));
+			pFolder[0].filename[0] = RECENT_MARK;
+			pFolder[0].filename[1] = 0;
+			folder_total++;
+			game_folder_total++;
+		}
   }
   else
   {
@@ -1718,9 +1221,9 @@ re_showfile:
   u32 key_L=0;
 	setRepeat(5,1);
 	
-	if(page_num==SD_list)
+		if(page_num==SD_list)
 	{
-		DrawPic((u16*)gImage_SD, 0, 0, 240, 160, 0, 0, 1);	
+		Show_page(SD_list);
 	}
 	while(1)
 	{
@@ -1739,51 +1242,20 @@ re_showfile:
 			haveThumbnail = 0;
 			is_GBA = 0;
 			
-			if(updata && gl_show_Thumbnail)
-			{
-		  	u32 rett;
-		  	TCHAR picpath[30];
-	
-				TCHAR *pfilename_pic;
-				
-				if(page_num==SD_list){
-					pfilename_pic = pFilename_buffer[show_offset+file_select-folder_total].filename;
-				}
-				else{
-					pfilename_pic = pNorFS[show_offset+file_select].filename;
-				}
-
-				u32 strlengba = strlen(pfilename_pic) ;
-				if(!strcasecmp(&(pfilename_pic[strlengba-3]), "gba"))
-				{
-					is_GBA = 1;		
-					haveThumbnail = Load_Thumbnail(pfilename_pic);	
-					short_filename = 1;			
-				}
-				else{
-					if((is_GBA_old==1) && (is_GBA==0)){
-						updata = 1;
-					}
-				}	
-				
-				is_GBA_old = is_GBA;
-			}
+			// (box art removed)
 	    if(updata==1){//reshow all
 	    	if(page_num==SD_list)
 	    	{
-	    		//DrawPic((u16*)gImage_SD, 0, 0, 240, 160, 0, 0, 1);	
-	    		ClearWithBG((u16*)gImage_SD,0, 0, 90, 20, 1);  //  		
-	    		ClearWithBG((u16*)gImage_SD,185+6, 3, 6*3, 16, 1);//Show_game_num
-	    		ClearWithBG((u16*)gImage_SD,0, 20, 240, 160-20, 1);
-	    		Show_ICON_filename(show_offset,file_select,gl_show_Thumbnail&&is_GBA);
+	    			    		if(ui_cur_page != SD_list) Show_page(SD_list);
+	    		Show_ICON_filename(show_offset,file_select,0);
 	    		    		
 	    	}
 	    	else if(page_num==SET_win)//set windows
 	    	{
 					DrawPic((u16*)gImage_SET, 0, 0, 240, 160, 0, 0, 1);
 					res =Setting_window();
-					if(res==0){
-						DrawPic((u16*)gImage_NOR, 0, 0, 240, 160, 0, 0, 1);
+										if(res==0){
+						Show_page(NOR_list);
 						page_num = NOR_list;//NOR
 					}
 					else{
@@ -1802,7 +1274,7 @@ re_showfile:
 	    	}
 	    	else
 	    	{    		
-	      	DrawPic((u16*)gImage_NOR, 0, 0, 240, 160, 0, 0, 1);
+	      		      	if(ui_cur_page != NOR_list) Show_page(NOR_list);
 	    		//ClearWithBG((u16*)gImage_NOR,0, 0, 90, 20, 1);  //  		
 	    		//ClearWithBG((u16*)gImage_NOR,185+6, 3, 6*7, 16, 1);
 	    		//ClearWithBG((u16*)gImage_NOR,0, 20, 240, 160-20, 1);
@@ -1813,26 +1285,16 @@ re_showfile:
 	  	else if(updata >1){
 	    	if(page_num==NOR_list)
 	    	{
-					Refresh_filename_NOR(show_offset,file_select,updata);
-					ClearWithBG(gImage_NOR,185, 0, 30, 18, 1);
+										Refresh_filename_NOR(show_offset,file_select,updata);
 	    	}
 	    	else
 	    	{
-	    		Refresh_filename(show_offset,file_select,updata,gl_show_Thumbnail&&is_GBA);
-	    		ClearWithBG((u16*)gImage_SD,185, 0, 30, 18, 1);
+	    			    		Refresh_filename(show_offset,file_select,updata,0);
 	    	}
 	    	Show_game_num(file_select+show_offset+1,page_num );
 	  	}
 	  	
-	  	if( updata && gl_show_Thumbnail && is_GBA && (page_num==SD_list) )
-			{
-	  		if(haveThumbnail){				
-	  			DrawPic((u16*)(pReadCache+0x10036), 120, 80, 120, 80, 0, 0, 1);//show game pic				
-				}
-				else{
-					DrawPic((u16*)(gImage_NOTFOUND), 120, 80, 120, 80, 0, 0, 1);//show game pic	
-				}
-			}
+	  	// (box art removed)
 			if(continue_MENU) break;
 			if(page_num==SD_list){
 				if(game_folder_total)
@@ -1857,8 +1319,8 @@ re_showfile:
 
 			if (keysrepeat  & KEY_DOWN) {
 				if (file_select + show_offset+1 < (list_game_total )) {
-	        if ( file_select > 8 ){
-	          if ( file_select == 9 ) {
+	        	        if ( file_select > UI_ROWS-2 ){
+	          if ( file_select == UI_ROWS-1 ) {
 	            show_offset++;
 	            updata=1;
 	          }
@@ -1886,8 +1348,8 @@ re_showfile:
 			{
 		    if ( show_offset )
 		    {
-		      if ( show_offset > 9 )
-		        show_offset -= 10;
+		      		      if ( show_offset > UI_ROWS-1 )
+		        show_offset -= UI_ROWS;
 		      else
 		        show_offset = 0;
 
@@ -1903,12 +1365,12 @@ re_showfile:
 			}
 			else if(keysrepeat & KEY_RIGHT)
 			{
-	      if ( show_offset + 10 < list_game_total )
+	      	      if ( show_offset + UI_ROWS < list_game_total )
 	      {
-	        if ( show_offset + 20 <= list_game_total )
-	          show_offset += 10;
+	        if ( show_offset + 2*UI_ROWS <= list_game_total )
+	          show_offset += UI_ROWS;
 	        else
-	          show_offset = list_game_total - 10;
+	          show_offset = list_game_total - UI_ROWS;
 
 					updata=1;
 	      }
@@ -1921,8 +1383,8 @@ re_showfile:
 				{
 	      	file_select = 0;
 	      	show_offset = 0;
-	      	updata=1;
-	      	DrawPic((u16*)gImage_SD, 0, 0, 240, 160, 0, 0, 1);
+	      		      	updata=1;
+	      	Show_page(SD_list);
 	      	folder_select=1;
 	    	}
 				page_num = SD_list;	
@@ -1936,7 +1398,7 @@ re_showfile:
 			{			
 	      if(page_num==HELP)continue;
 				page_num ++;
-				if(page_num==NOR_list)DrawPic((u16*)gImage_NOR, 0, 0, 240, 160, 0, 0, 1);
+								if(page_num==NOR_list)Show_page(NOR_list);
 				updata=1;
 				folder_select=0;
 				shift = 0;
@@ -1970,18 +1432,21 @@ re_showfile:
 			    }
 		  	}
 			}
-			else if(keysdown & KEY_SELECT)
-			{
-				gl_show_Thumbnail = !gl_show_Thumbnail;
-				save_set_info_SELECT();
-				updata=1;
-			}	
+			// (box art removed)	
 			else if(keysdown & KEY_A)
 			{
 				if(page_num==SD_list){
 					//res = f_getcwd(currentpath, sizeof currentpath / sizeof *currentpath);		
-		      if( show_offset+file_select <  folder_total)
-		      {	   				
+		      		      if( show_offset+file_select <  folder_total)
+		      {
+		      	if(is_recent_row(show_offset+file_select)) {
+						play_re=show_recently_play();
+						if(play_re==0xBB){
+							goto refind_file;//KEY B
+						}
+						page_mode = 0x1;
+						break;
+					}	   				
 	   				if(strcmp(currentpath,"/") !=0){	
 	   					sprintf(currentpath,"%s%s",currentpath,"/");
 						}
@@ -2088,8 +1553,9 @@ re_showfile:
 			MENU_max=(page_num==NOR_list)?2:(4+ ((gl_cheat_on==1)? ((havecht>0)?1:0):0) );
 		}
 		
-		re_show_menu:
-		DrawPic((u16*)gImage_MENU, 56, 25, 128, 110, 0, 0, 1);//show menu pic		
+				re_show_menu:
+		ui_menu_title = pfilename;
+		menu_page();
 		Show_MENU_btn();			
 		while(1)//3
 		{
@@ -2128,7 +1594,8 @@ re_showfile:
 			}
 			else if(keysup & KEY_B)
 			{
-				gl_cheat_count = 0;
+								gl_cheat_count = 0;
+				ui_cur_page = 0xFF;
 				if(play_re!=0xBB){
 					strncpy(currentpath, currentpath_temp, 256);//
 				}
@@ -2141,8 +1608,7 @@ re_showfile:
 					if(Save_num){
 						Save_num--;
 						re_menu=1;
-						DrawPic((u16*)gImage_MENU, 56, 25, 128, 110, 0, 0, 1);//show menu pic
-						Show_MENU_btn();
+						
 					}
 				}
 			}
@@ -2152,8 +1618,7 @@ re_showfile:
 					if(Save_num<5){
 						Save_num++;	
 						re_menu=1;
-						DrawPic((u16*)gImage_MENU, 56, 25, 128, 110, 0, 0, 1);//show menu pic
-						Show_MENU_btn();
+						
 					}
 				}
 			}	
@@ -2177,7 +1642,7 @@ re_showfile:
 							Block_Erase(gl_norOffset-pNorFS[show_offset+file_select].filesize);
 						}
 						else{
-							DrawHZText12(gl_lastest_game,0,66,118-15,gl_color_text,1);	
+														ui_toast(gl_lastest_game, UI_BAD);	
 							wait_btn();
 						}
 						page_num = NOR_list;
@@ -2209,8 +1674,8 @@ re_showfile:
 			ShowTime(page_num,page_mode);
 		}	//3
 
-		Clear(0, 0, 240, 160, gl_color_cheat_black, 1);
-		DrawHZText12(gl_Loading,0,(240-strlen(gl_Loading)*6)/2,74, gl_color_text,1);
+				ui_loading(pfilename, gl_Loading);
+		ui_cur_page = 0xFF;
 
 		u32 gamefilesize=0;
 		u32 savefilesize=0;		
@@ -2528,7 +1993,7 @@ re_showfile:
 					}
 					else if(res==2)
 					{
-						DrawHZText12("NOR FULL!",0,0,160-15, gl_color_NORFULL,1);
+						ui_toast("NOR is full", UI_BAD);
 						wait_btn();	
 						goto refind_file;
 					}
@@ -2565,7 +2030,7 @@ re_showfile:
 					else if(res==2)
 					{
 				    //ClearWithBG((u16*)gImage_SD,0, 160-15, 60, 13, 1);
-						DrawHZText12("NOR FULL!",0,0,160-15, gl_color_NORFULL,1);
+						ui_toast("NOR is full", UI_BAD);
 						wait_btn();	
 						goto refind_file;
 					}		

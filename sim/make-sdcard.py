@@ -29,6 +29,7 @@ GAMES = [
     ("", "Nightfall Racing.gba",         "NIGHTFALL",    "ANRE", 8,  ((90, 90, 255), (0, 0, 30))),
     ("Homebrew", "Pixel Garden Demo.gba",    "PIXELGARDEN",  "BPGE", 1, None),
     ("Homebrew", "Starfield Shooter.gba",    "STARFIELD",    "BSSE", 2, None),
+    ("Homebrew", "Starfield Shooter Deluxe Edition with Extra Levels (Rev 2).gba", "STARFIELDDX", "BSDE", 2, None),
     ("Homebrew", "Tiny Tower Builder.gba",   "TINYTOWER",    "BTTE", 1, None),
     ("GB", "Pocket Farm.gbc",              None, None, 1, None),
     ("GB", "Retro Runner.gb",              None, None, 1, None),
@@ -105,7 +106,7 @@ def main(out):
                 boxart(bmp, art[0], art[1], name[:-4])
                 mt("mcopy", "-i", img, bmp, "::/IMGS/%s/%s/%s.bmp" % (code[0], code[1], code))
         rp = os.path.join(tmp, "recent.txt")
-        open(rp, "w").write("".join(p + "\r\n" for p in RECENT))
+        open(rp, "w").write("".join(p + "\n" for p in RECENT))
         mt("mcopy", "-i", img, rp, "::/SAVER/Recently play.txt")
 
         # Sparse: magic, sector count, n, n sector numbers, n sectors.

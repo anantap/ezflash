@@ -57,7 +57,7 @@ void Show_ver(void)
 	char *ver="K:1.10";
 	u16 FPGAver = Read_FPGA_ver();
 	sprintf(msg,"FW:%d %s",FPGAver&0xFF,ver);
-	DrawHZText12(msg,0,160,3, gl_color_text,1);	
+	DrawHZText12(msg,0,76,4, gl_color_text,1);	// between the title and the clock	
 }
 //---------------------------------------------------------------------------------
 void Draw_select_icon(u32 X,u32 Y,u32 mode)
