@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "ui/ui.h"
 #include <gba_interrupt.h>
 #include <gba_input.h>
 #include <stdio.h>
@@ -102,10 +103,8 @@ void Chip_Erase()
 		VBlankIntrWait();		
 		VBlankIntrWait();	
 		ShowTime(NOR_list,0);
-		DrawPic((u16*)(gImage_MENU+78*128*2), 56, 90+13, 128, 13, 0, 0, 1);//show menu pic
-		
-		itoa(count,msg,2);
-		DrawHZText12(msg,0,60,90+13,gl_color_text,1);
+		// a bar that fills and starts again: erasing takes minutes, with no way to know how far
+		ui_progress(count % 64, 64, gl_writing);
 		count++;
 
 		VBlankIntrWait();
@@ -121,7 +120,7 @@ void FormatNor()
 	char msg[128];
 	sprintf(msg,"%s",gl_formatnor_info);
 
-	DrawHZText12(msg,0,60,90+13,gl_color_text,1);
+	ui_loading(UI_KIND_NOR, "NOR flash", msg);
 
 	while(1)
 	{
@@ -295,13 +294,11 @@ u32 Loadfile2NOR(TCHAR *filename, u32 NORaddress,u16 have_patch,u8 SAVEMODE)
 		sprintf(tmpNorFS.filename,"%s",filename);
 		dmaCopy(&tmpNorFS,&pNorFS[game_total_NOR], sizeof(FM_NOR_FS));
  
-		Clear(60,160-15,120,15,gl_color_cheat_black,1);	
-		DrawHZText12(gl_writing,0,70,160-15,gl_color_text,1);	
+		ui_loading(ui_kind_of(filename), filename, gl_writing);
 		for(blocknum=0;blocknum<filesize;blocknum+=0x20000)
-		{		
-			sprintf(msg,"%luMb/%luMb",(blocknum)/0x20000,filesize/0x20000);
-			Clear(70+54,160-15,100,15,gl_color_cheat_black,1);
-			DrawHZText12(msg,0,70+54,160-15,gl_color_text,1);
+		{
+			sprintf(msg,"%lu / %lu Mbit",(blocknum)/0x20000,filesize/0x20000);
+			ui_progress(blocknum, filesize, msg);
 			Block_Erase(blocknum+NORaddress);
 
 			f_lseek(&gfile, blocknum);

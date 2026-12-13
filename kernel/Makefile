@@ -22,7 +22,7 @@ include $(DEVKITARM)/gba_rules
 #---------------------------------------------------------------------------------
 TARGET		:= $(notdir $(CURDIR))
 BUILD		:= build
-SOURCES		:= source source/ff15
+SOURCES		:= source source/ff15 source/ui
 INCLUDES	:= include source/ff15
 DATA		:=
 MUSIC		:=

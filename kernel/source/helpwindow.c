@@ -1,3 +1,4 @@
+#include "ui/ui.h"
 #include <gba_systemcalls.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@ void Show_ver(void)
 	char *ver="K:1.06";
 	u16 FPGAver = Read_FPGA_ver();
 	sprintf(msg,"FW:%d %s",FPGAver&0xFF,ver);
-	DrawHZText12(msg,0,160,3, gl_color_text,1);	
+	DrawHZText12(msg,0,3,131, UI_FAINT,1);  // under the help, out of the header	
 	Rev = FPGAver & 0xF000;
 }
 //---------------------------------------------------------------------------------

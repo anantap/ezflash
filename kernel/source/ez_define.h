@@ -66,16 +66,18 @@
 
 
 
-#define gl_color_text 				(*(u16*)0x08194410)  //= RGB(31,31,31);
-#define gl_color_selectBG_sd 	(*(u16*)0x08194412)  //= RGB(00,00,31);
-#define gl_color_selectBG_nor (*(u16*)0x08194414)  //= RGB(10,10,10);
-#define gl_color_cheat_black  (*(u16*)0x08194416)  //= RGB(00,00,00);
+// The new menu's theme (ui/ui.h) instead of the colours stored in image.bin
+// at 0x08194410: the screens that still draw the stock way match the rest.
+#define gl_color_text 				0x7BBD  // (236,238,246)
+#define gl_color_selectBG_sd 	0x323F  // accent (255,140,96)
+#define gl_color_selectBG_nor 0x24C6  // (48,52,78)
+#define gl_color_cheat_black  0x0C42  // (17,19,30), the page background
 
-#define gl_color_MENU_btn			(*(u16*)0x0819441C)  //= RGB(20,20,20);
-#define gl_color_selected 		(*(u16*)0x0819441E)  //= RGB(00,20,26);
-#define gl_color_cheat_count  (*(u16*)0x08194420)  //= RGB(00,31,00);
-#define gl_color_NORFULL      (*(u16*)0x08194422)  //= RGB(31,00,00);
-#define gl_color_btn_clean    (*(u16*)0x08194424)  //= RGB(00,00,31);
+#define gl_color_MENU_btn			0x24C6  // (48,52,78), a button
+#define gl_color_selected 		0x323F  // accent
+#define gl_color_cheat_count  0x474D  // (110,214,140)
+#define gl_color_NORFULL      0x35BF  // (255,104,104)
+#define gl_color_btn_clean    0x323F  // accent: the button you're on
 
 
 

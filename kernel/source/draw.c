@@ -10,6 +10,7 @@
 #include "asc126.h"
 #include "ezkernel.h"
 #include "draw.h"
+#include "ui/ui.h"
 
 int current_y = 1;
 extern u8 pReadCache [MAX_pReadCache_size]EWRAM_BSS;
@@ -35,8 +36,22 @@ void IWRAM_CODE Clear(u16 x, u16 y, u16 w, u16 h, u16 c, u8 isDrawDirect)
 		dmaCopy(pReadCache,p+yi*240+x,ww*2);         
 }
 //******************************************************************************
+// The stock full-screen backgrounds. The new menu draws its own in their place.
+static int page_image(const void *p)
+{
+	return p == gImage_SD || p == gImage_NOR || p == gImage_SET || p == gImage_SET2 ||
+	       p == gImage_HELP || p == gImage_RECENTLY || p == gImage_splash;
+}
+//******************************************************************************
 void IWRAM_CODE ClearWithBG(u16* pbg,u16 x, u16 y, u16 w, u16 h, u8 isDrawDirect)
 {
+	if (page_image(pbg)) {
+		ui_bg(x, y, w, h);
+		if (y < UI_HEADER_H + 1) ui_header(pbg == gImage_HELP ? UI_PAGE_HELP : pbg == gImage_NOR ? UI_PAGE_NOR :
+		                                   pbg == gImage_SET || pbg == gImage_SET2 ? UI_PAGE_SET : UI_PAGE_SD, 0);
+		ui_present(x, y, w, h);
+		return;
+	}
 	u16 *p;
 	u16 yi,ww,hh;
     
@@ -54,6 +69,10 @@ void IWRAM_CODE ClearWithBG(u16* pbg,u16 x, u16 y, u16 w, u16 h, u8 isDrawDirect
 //******************************************************************************
 void IWRAM_CODE DrawPic(u16 *GFX, u16 x, u16 y, u16 w, u16 h, u8 isTrans, u16 tcolor, u8 isDrawDirect)
 {
+	if (page_image(GFX) && w == 240 && h == 160) {   // a whole page: the new one
+		ClearWithBG(GFX, 0, 0, 240, 160, 1);
+		return;
+	}
 	u16 *p,c;
 	u16 xi,yi,ww,hh;
 
@@ -225,7 +244,5 @@ void DEBUG_printf(const char *format, ...)
 //---------------------------------------------------------------------------------
 void ShowbootProgress(char *str)
 {
-	u8 str_len = strlen(str); 	
-	Clear(60,160-15,120,15,gl_color_cheat_black,1);	
-	DrawHZText12(str,0,(240-str_len*6)/2,160-15,gl_color_text,1);	
+	ui_status(str);
 }
