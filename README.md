@@ -1,41 +1,77 @@
-# A new menu for the EZ-FLASH Omega DE
+# New menus for the EZ-FLASH Omega
 
-A fork of the official Omega Definitive Edition kernel (k1.06) with a redesigned
-menu. Game loading, saves, save states, patches, the clock and NOR handling are
-the official code, unchanged; only what is drawn on screen is new.
+Forks of EZ-FLASH's official Omega kernels with redesigned menus. Game loading,
+saves, save states, patches, the clock and NOR handling are the official code,
+unchanged; what is drawn on screen is new.
+
+There are two carts and two kernels, and a kernel only runs on its own cart:
+
+| Cart | Folder | Kernel it started from | Upgrade file | Look |
+|---|---|---|---|---|
+| **Omega** (original) | `omega/` | k1.10 | `out/ezkernel.bin` | minimal: black, white pills |
+| **Omega DE** (Definitive Edition) | `kernel/` | k1.06 | `out/ezkernelnew.bin` | dark navy, box art cards |
+
+To tell them apart, open Settings: the original Omega shows something like
+`FW:9 K:1.09` at the top and has four tabs (SD, NOR, Settings, Help); the DE
+has an extra LED page.
+
+## Original Omega: the minimal menu
 
 | Stock | New |
 |---|---|
-| ![stock](docs/stock.png) | ![new](docs/04-sd-list.png) |
+| ![stock](docs/omega/stock.png) | ![new](docs/omega/01-sd.png) |
+
+| Game menu | Recently played | A folder, long name scrolling |
+|---|---|---|
+| ![](docs/omega/03-game-menu.png) | ![](docs/omega/05-recent.png) | ![](docs/omega/08-folder-long-name.png) |
+
+| NOR | Help |
+|---|---|
+| ![](docs/omega/09-nor.png) | ![](docs/omega/12-help.png) |
+
+- Black screen, big white type in Inter, the selected row in a white pill.
+- What the buttons do, in grey pills along the bottom; the clock top right;
+  the folder you are in top left.
+- Six rows. Game names without `.gba`, `.gbc`, `.gb` or `.nes`.
+- **Recently played** is the first row of the card's top folder (START still opens it too).
+- The game menu, recently played, delete and erase questions, loading and help
+  are full screens in the same style. Long names scroll inside their pill.
+- No box art: the menu doesn't load it, and SELECT no longer switches it on.
+- Settings and Cheats keep their stock layout and pixel font for now, in grey and white.
+- The button hints are in English whatever the language setting; Chinese menu
+  text and Chinese file names still show.
+
+## Omega DE: dark theme with box art
+
+| Stock | New |
+|---|---|
+| ![stock](docs/de/stock.png) | ![new](docs/de/04-sd-list.png) |
 
 | Box art (SELECT) | Game menu | Recently played (START) | NOR |
 |---|---|---|---|
-| ![](docs/02-sd-art-game.png) | ![](docs/05-game-menu.png) | ![](docs/07-recent.png) | ![](docs/08-nor.png) |
+| ![](docs/de/02-sd-art-game.png) | ![](docs/de/05-game-menu.png) | ![](docs/de/07-recent.png) | ![](docs/de/08-nor.png) |
 
-- Dark theme, anti-aliased Inter text, icons per file type (GBA, GB/GBC, NES, folders).
-- Box art as a card beside the list, with the game code and size.
-- Menus and questions as a card over the dimmed list; loading screens with progress.
-- Long names scroll; sizes in MB; path and position in the footer; clock in the header.
-- Settings, Help and Cheats keep their stock layout and font for now, in the new colours.
-
-Screenshots come from the emulator preview below, with a fake SD card.
+Dark theme, icons per file type, box art as a card beside the list, menus as a
+card over the dimmed list. Settings, Help and Cheats keep their stock layout.
 
 ## Status: not yet tried on a cart
 
-Everything here runs in mGBA on a simulated card. **It has not run on real
-hardware yet.** Before you flash it:
+Both menus run in mGBA on a simulated SD card (the screenshots above). **Neither
+has run on real hardware yet.** Before you flash one:
 
-1. Check you have the **Omega DE** (Definitive Edition). The original Omega runs
-   a different kernel and this file is not for it.
-2. Know how to get back to the official kernel. I could not confirm EZ-Flash's
-   update or Safe Loader steps from here (their site was unreachable): check
-   their manual or site for how a kernel is installed and how the DE's Safe
-   Loader recovers from a bad one, and keep the official `ezkernelnew.bin` at hand.
+1. Check which cart you have (above), and use only its file.
+2. Know how to get back to the official kernel. I could not confirm EZ-FLASH's
+   update steps from here (their site was unreachable). For the original Omega
+   I believe it is: `ezkernel.bin` in the SD card's root, then hold R while
+   switching on. Check EZ-FLASH's manual before you rely on that, and keep the
+   official kernel file at hand to go back.
+3. The Omega's own document (`omega/docs/`) puts the bootloader in its own part
+   of NOR, apart from the kernel, so the update screen should not depend on the
+   kernel you install. That is my reading of the memory map, not a tested recovery.
 
-The build keeps the official `image.bin` (UI pictures and the FPGA bitstreams)
-byte for byte, and lays out `ezkernelnew.bin` exactly as the official tool
-does: built from the unmodified source, it matches the official file in size,
-header and image part.
+The original Omega's upgrade file is the built kernel alone (1.35 MB of the
+2 MB its NOR keeps for it). The DE's is the kernel padded to 1 MB followed by
+the official `image.bin`, byte for byte, as EZ-FLASH's tool lays it out.
 
 ## Building
 
@@ -44,7 +80,8 @@ On Linux (or anywhere with devkitPro's devkitARM):
 ```
 sudo apt-get install gcc-arm-none-eabi libnewlib-arm-none-eabi   # Linux only
 tools/setup-toolchain.sh        # devkitARM-compatible tree in /opt/devkitpro
-tools/build.sh                  # → out/ezkernelnew.bin
+tools/build.sh omega            # → out/ezkernel.bin      (original Omega)
+tools/build.sh de               # → out/ezkernelnew.bin   (Omega DE)
 ```
 
 With devkitPro installed, skip `setup-toolchain.sh` and set `DEVKITPRO`.
@@ -52,21 +89,24 @@ With devkitPro installed, skip `setup-toolchain.sh` and set `DEVKITPRO`.
 ## Trying it in an emulator
 
 ```
-tools/build.sh sim              # → out/preview.gba, opens in any mGBA
-sim/shots.sh                    # plays sim/tour.txt headless → out/shots/*.png
+tools/build.sh omega sim        # → out/omega-preview.gba, opens in any mGBA
+tools/build.sh de sim           # → out/de-preview.gba
+sim/shots.sh omega              # plays sim/tour-omega.txt headless → out/shots/*.png
 ```
 
 See [sim/README.md](sim/README.md).
 
 ## Where things are
 
-- `kernel/` — the kernel. `kernel/UPSTREAM.md` names the official commit it
-  started from; the git history shows every change since.
-- `kernel/source/ui/` — the new menu: drawing, text, widgets, theme (`ui.h`).
-- `tools/make-fonts.py` — bakes `assets/fonts/Inter.ttf` into `ui_fonts.c`.
-- `sim/` — the emulator preview and screenshot runner.
+- `omega/`, `kernel/`: the two kernels. Each has an `UPSTREAM.md` naming the
+  official commit it started from; the git history shows every change since.
+- `omega/source/ui/`, `kernel/source/ui/`: each menu's drawing, text, widgets
+  and theme (`ui.h`).
+- `tools/make-fonts.py`: bakes `assets/fonts/Inter.ttf` into each `ui_fonts.c`.
+- `sim/`: the emulator preview and screenshot runner.
 
 ## Licences
 
-The kernel is EZ-FLASH's, Apache License 2.0 (`kernel/LICENSE`); changes here are
-under the same licence. Inter is under the SIL Open Font License (`assets/fonts/OFL.txt`).
+The kernels are EZ-FLASH's, Apache License 2.0 (`omega/LICENSE`, `kernel/LICENSE`);
+changes here are under the same licence. Inter is under the SIL Open Font
+License (`assets/fonts/OFL.txt`).
