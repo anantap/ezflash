@@ -62,14 +62,18 @@ Both menus run in mGBA on a simulated SD card (the screenshots above). **Neither
 has run on real hardware yet.** Before you flash one:
 
 1. Check which cart you have (above), and use only its file.
-2. Know how to get back to the official kernel. I could not confirm EZ-FLASH's
-   update steps from here (their site was unreachable). For the original Omega
-   I believe it is: `ezkernel.bin` in the SD card's root, then hold R while
-   switching on. Check EZ-FLASH's manual before you rely on that, and keep the
-   official kernel file at hand to go back.
-3. The Omega's own document (`omega/docs/`) puts the bootloader in its own part
-   of NOR, apart from the kernel, so the update screen should not depend on the
-   kernel you install. That is my reading of the memory map, not a tested recovery.
+2. Install it the way EZ-FLASH kernels are installed. Community guides agree
+   (I couldn't open EZ-FLASH's own manual from here): put `ezkernel.bin`
+   (original Omega) or `ezkernelnew.bin` (DE) in the SD card's root, hold R
+   while switching on and keep holding until the "EZ-FLASH UPDATE MODE" screen
+   appears, and keep the power on until it restarts. Settings then shows the
+   kernel version. Keep the official kernel file to go back the same way.
+3. The Omega's own document (`omega/docs/`) puts the bootloader, which runs the
+   update mode, in its own part of NOR, apart from the kernel, so a bad kernel
+   should not lock you out of it. That is my reading of the memory map, not a
+   tested recovery.
+4. Firmware: this kernel carries FPGA firmware 9 and only updates carts with an
+   older one. A cart already on `FW:9` is left as it is.
 
 The original Omega's upgrade file is the built kernel alone (1.35 MB of the
 2 MB its NOR keeps for it). The DE's is the kernel padded to 1 MB followed by
