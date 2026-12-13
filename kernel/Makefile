@@ -37,6 +37,9 @@ CFLAGS	:=	-g -Wall -Os\
 		$(ARCH)
 
 CFLAGS	+=	$(INCLUDE)
+ifeq ($(SIM),1)
+CFLAGS	+=	-DEZ_SIM
+endif
 
 CXXFLAGS	:=	$(CFLAGS) -fno-rtti -fno-exceptions
 

@@ -14,10 +14,11 @@ export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
 mkdir -p "$ROOT/out"
 
 if [ "${1:-}" = sim ]; then
-  "$ROOT/sim/make-sdcard.sh" "$ROOT/out/sdcard.img"
+  [ -f "$ROOT/out/sdcard.bin" ] && [ "$ROOT/out/sdcard.bin" -nt "$ROOT/sim/make-sdcard.py" ] ||
+    python3 "$ROOT/sim/make-sdcard.py" "$ROOT/out/sdcard.bin"
   make -s -C "$ROOT/kernel" BUILD=build-sim SIM=1 TARGET=preview
-  cp "$ROOT/kernel/preview.gba" "$ROOT/out/preview.gba"
-  echo "out/preview.gba"
+  python3 "$ROOT/sim/pack-preview.py" "$ROOT/kernel/preview.gba" "$ROOT/kernel/image.bin" \
+    "$ROOT/out/sdcard.bin" "$ROOT/out/preview.gba"
   exit 0
 fi
 

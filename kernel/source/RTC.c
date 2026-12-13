@@ -1,3 +1,4 @@
+#include "sim.h"
 #include <gba_video.h>
 #include <gba_interrupt.h>
 #include <gba_systemcalls.h>
@@ -86,6 +87,10 @@ int rtc_get(u8 *data)
 // --------------------------------------------------------------------
 int rtc_gettime(u8 *data)
 {
+#ifdef EZ_SIM
+	sim_gettime(data);
+	return 0;
+#endif
 	int i;
 	*RTC_DATA = 1;
 	*RTC_RW = 7;
