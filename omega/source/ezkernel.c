@@ -127,11 +127,11 @@ void Show_help_window()
 	what[0] = gl_START_help; what[1] = gl_L_A_help; what[2] = gl_LSTART_help;
 	ui_bg(0, 0, UI_W, UI_H);
 	for (int i = 0; i < 3; i++) {
-		int y = UI_LIST_Y + 8 + i * 24;
-		int kw = ui_text_width(&ui_font_small, keys[i]) + 12;
-		ui_rrect(UI_PAD + 4, y + 2, kw, 14, 7, UI_WHITE, 16);
-		ui_text_center(&ui_font_small, UI_PAD + 4 + kw / 2, y + 2 + (14 - ui_font_small.height) / 2, keys[i], UI_BLACK);
-		ui_text(&ui_font_body, 84, y + 2 + (14 - ui_font_body.height) / 2, what[i], UI_WHITE);
+		int y = UI_LIST_Y + 8 + i * 24;         // 16 px key caps, 8 px apart
+		int kw = ui_text_width(&ui_font_small, keys[i]) + 2 * UI_M;
+		ui_rrect(UI_M, y, kw, 16, 8, UI_WHITE, 16);
+		ui_text_center(&ui_font_small, UI_M + (kw + 1) / 2, ui_caps_top(&ui_font_small, y, 16), keys[i], UI_BLACK);
+		ui_text(&ui_font_body, 88, ui_text_top(&ui_font_body, y, 16), what[i], UI_WHITE);
 	}
 	ui_present_all();
 	ui_top("Help", 0);

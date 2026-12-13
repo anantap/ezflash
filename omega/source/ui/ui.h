@@ -13,19 +13,24 @@
 #define UI_FAINT    C(90, 90, 90)
 #define UI_BAD      C(255, 110, 100)
 
-// Layout (240x160)
-#define UI_TOP_Y    4                   // section and clock pills
-#define UI_TOP_H    14
-#define UI_LIST_Y   24
-#define UI_ROW_H    19                  // the selection pill is UI_ROW_H-1 tall
+// Layout (240x160), on an 8 px grid: 8 px margins, 16 px pills.
+#define UI_M        8                   // screen edge to pills, pill edge to text
+#define UI_TOP_Y    8                   // section and clock pills
+#define UI_TOP_H    16
+#define UI_LIST_Y   32
+#define UI_ROW_H    16                  // rows touch: the selection pill is the row
 #define UI_ROWS     6
-#define UI_HINT_Y   142
+#define UI_HINT_Y   136
 #define UI_HINT_H   16
-#define UI_PAD      4                   // screen edge to pills
 
 enum { UI_PAGE_SD, UI_PAGE_NOR, UI_PAGE_SET, UI_PAGE_HELP };
 
 void ui_bg(int x, int y, int w, int h);
+// Where to draw text (the top of its line box) so it sits centred in a box
+// y..y+h: mixed case by its full height (ascenders to descenders), capitals
+// only (button labels, the clock) by its capital height.
+int  ui_text_top(const UiFont *f, int y, int h);
+int  ui_caps_top(const UiFont *f, int y, int h);
 
 // The top line: a grey pill with what this is (left, or centred when
 // centre is set), and the clock on the right.

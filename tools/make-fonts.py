@@ -14,7 +14,7 @@ SETS = {
     "de": ("kernel", {"ui_font_body": (11, 450), "ui_font_bold": (12, 620),
                       "ui_font_small": (9, 560), "ui_font_title": (17, 700)}),
     # The original Omega's minimal menu: big bold rows, small caps for the hints.
-    "omega": ("omega", {"ui_font_body": (11, 500), "ui_font_bold": (14, 640),
+    "omega": ("omega", {"ui_font_body": (11, 500), "ui_font_bold": (12, 650),
                         "ui_font_small": (9, 700), "ui_font_title": (17, 700)}),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in SETS:

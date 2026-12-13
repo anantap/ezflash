@@ -32,7 +32,9 @@ has an extra LED page.
 - Black screen, big white type in Inter, the selected row in a white pill.
 - What the buttons do, in grey pills along the bottom; the clock top right;
   the folder you are in top left.
-- Six rows. Game names without `.gba`, `.gbc`, `.gb` or `.nes`.
+- An 8 px grid: 8 px margins, 16 px pills, six rows that touch. Text is centred
+  in its pill by its full height, so descenders clear the edge.
+- Game names without `.gba`, `.gbc`, `.gb` or `.nes`.
 - **Recently played** is the first row of the card's top folder (START still opens it too).
 - The game menu, recently played, delete and erase questions, loading and help
   are full screens in the same style. Long names scroll inside their pill.
