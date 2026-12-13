@@ -1,0 +1,4 @@
+wait 30
+shot 00-boot
+wait 210
+shot 01-sd

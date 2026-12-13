@@ -1,3 +1,4 @@
+#include "sim.h"
 #include <gba_interrupt.h>
 #include <gba_input.h>
 #include <stdio.h>
@@ -329,6 +330,9 @@ u32 Loadfile2NOR(TCHAR *filename, u32 NORaddress,u32 have_patch)
 //-----------------------------------------------------------
 u32 GetFileListFromNor(void)
 {
+#ifdef EZ_SIM
+	return sim_nor_count();
+#endif
 	REG_IME = 0 ;
 	u32 page=0 ,count=0;
 	u32 StartAddress = FlashBase_S98;

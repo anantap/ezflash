@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Builds the kernel and links it with image.bin into ezkernelnew.bin,
-# the file the Omega DE installs. Does what Link_kernel_image.exe did:
-# kernel padded with zeros to 1 MB, then image.bin (UI pictures and the
-# FPGA bitstreams) unchanged at 0x100000.
-#   tools/build.sh          → out/ezkernelnew.bin
-#   tools/build.sh sim      → out/preview.gba, for emulators (fake SD card)
+# Builds a kernel upgrade file, or an emulator preview of it.
+#   tools/build.sh omega        → out/ezkernel.bin      (original Omega)
+#   tools/build.sh de           → out/ezkernelnew.bin   (Omega Definitive Edition)
+#   tools/build.sh omega sim    → out/omega-preview.gba (emulators, fake SD card)
+#   tools/build.sh de sim       → out/de-preview.gba
+# On the DE the upgrade file is the kernel padded with zeros to 1 MB, then
+# image.bin (UI pictures and the FPGA bitstreams) unchanged at 0x100000, as
+# EZ-FLASH's Link_kernel_image.exe makes it. On the original Omega it is the
+# kernel alone.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
@@ -13,20 +16,36 @@ export LIBGBA=${LIBGBA:-$DEVKITPRO/libgba}
 export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
 mkdir -p "$ROOT/out"
 
-if [ "${1:-}" = sim ]; then
+usage() { sed -n '3,6p' "$0" | sed 's/^# //'; exit 2; }
+case "${1:-}" in
+  omega) DIR=$ROOT/omega  TARGET=ezkernel    IMAGE=- ;;
+  de)    DIR=$ROOT/kernel TARGET=ezkernelnew IMAGE=$ROOT/kernel/image.bin ;;
+  *) usage ;;
+esac
+CART=$1
+
+if [ "${2:-}" = sim ]; then
   [ -f "$ROOT/out/sdcard.bin" ] && [ "$ROOT/out/sdcard.bin" -nt "$ROOT/sim/make-sdcard.py" ] ||
     python3 "$ROOT/sim/make-sdcard.py" "$ROOT/out/sdcard.bin"
-  make -s -C "$ROOT/kernel" BUILD=build-sim SIM=1 TARGET=preview
-  python3 "$ROOT/sim/pack-preview.py" "$ROOT/kernel/preview.gba" "$ROOT/kernel/image.bin" \
-    "$ROOT/out/sdcard.bin" "$ROOT/out/preview.gba"
+  make -s -C "$DIR" BUILD=build-sim SIM=1 TARGET=preview
+  python3 "$ROOT/sim/pack-preview.py" "$DIR/preview.gba" "$IMAGE" \
+    "$ROOT/out/sdcard.bin" "$ROOT/out/$CART-preview.gba"
   exit 0
 fi
+[ -z "${2:-}" ] || usage
 
-make -s -C "$ROOT/kernel" TARGET=ezkernelnew
-python3 - "$ROOT/kernel/ezkernelnew.gba" "$ROOT/kernel/image.bin" "$ROOT/out/ezkernelnew.bin" <<'PY'
+make -s -C "$DIR" TARGET=$TARGET
+python3 - "$DIR/$TARGET.gba" "$IMAGE" "$ROOT/out/$TARGET.bin" <<'PY'
 import sys
 gba, img, out = sys.argv[1:]
 k = bytearray(open(gba, 'rb').read())
+if img == '-':
+    # The original Omega keeps its kernel at 0x40000-0x240000 in NOR: 2 MB at most.
+    if len(k) > 0x200000:
+        sys.exit(f"kernel is {len(k)} bytes: over the 2 MB the Omega keeps for it")
+    open(out, 'wb').write(k)
+    print(f"{out}: kernel {len(k)//1024} KB of 2048")
+    sys.exit()
 i = open(img, 'rb').read()
 if len(k) > 0x100000:
     sys.exit(f"kernel is {len(k)} bytes: over 1 MB, it would overwrite image.bin")
@@ -35,5 +54,5 @@ k[0xA0:0xB0] = bytes(16)
 k[0xB0:0xB2] = b"01"
 k[0xBD] = (-(sum(k[0xA0:0xBD]) + 0x19)) & 0xFF
 open(out, 'wb').write(bytes(k) + bytes(0x100000 - len(k)) + i)
-print(f"out/ezkernelnew.bin: kernel {len(k)//1024} KB of 1024, {0x100000-len(k)} bytes free")
+print(f"{out}: kernel {len(k)//1024} KB of 1024, {0x100000-len(k)} bytes free")
 PY

@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Lays out the emulator preview ROM like the Omega DE's NOR in kernel mode:
-kernel at 0, image.bin at 1 MB, the save/NOR/settings tables at their real
-offsets, and the sparse SD image at 8 MB (where the kernel's sim.c reads it).
-    sim/pack-preview.py kernel.gba image.bin sdcard.bin out.gba
+"""Lays out the emulator preview ROM like the Omega's NOR in kernel mode:
+kernel at 0 (on the DE, image.bin at 1 MB after it), the NOR and settings
+tables at their real offsets, and the sparse SD image at 8 MB (where the
+kernel's sim.c reads it).
+    sim/pack-preview.py kernel.gba image.bin|- sdcard.bin out.gba
 """
 import struct, sys
 
 kernel, image, sd, out = sys.argv[1:]
 rom = bytearray(b"\xff" * 0x800000)
 k = open(kernel, "rb").read()
-assert len(k) <= 0x100000, "kernel over 1 MB"
-rom[0:len(k)] = k
-rom[len(k):0x100000] = bytes(0x100000 - len(k))
-i = open(image, "rb").read()
-rom[0x100000:0x100000 + len(i)] = i
+if image == "-":                         # the original Omega: pictures are in the kernel
+    assert len(k) <= 0x7A0000, "kernel runs into the NOR table"
+    rom[0:len(k)] = k
+else:                                    # the DE: kernel padded to 1 MB, then image.bin
+    assert len(k) <= 0x100000, "kernel over 1 MB"
+    rom[0:len(k)] = k
+    rom[len(k):0x100000] = bytes(0x100000 - len(k))
+    i = open(image, "rb").read()
+    rom[0x100000:0x100000 + len(i)] = i
 
 # Settings (u16 each): English, box art on; the rest erased, so defaults.
 SET = 0x7B0000

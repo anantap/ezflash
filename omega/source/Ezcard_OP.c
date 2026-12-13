@@ -1,3 +1,4 @@
+#include "sim.h"
 #include <gba_video.h>
 #include <gba_interrupt.h>
 #include <gba_systemcalls.h>
@@ -78,6 +79,9 @@ u32 IWRAM_CODE Wait_SD_Response()
 // --------------------------------------------------------------------
 u32 IWRAM_CODE Read_SD_sectors(u32 address,u16 count,u8* SDbuffer)
 {
+#ifdef EZ_SIM
+	return sim_read_sectors(address, count, SDbuffer);
+#endif
 	SD_Enable();
 	
 	u16 i;
@@ -117,6 +121,9 @@ u32 IWRAM_CODE Read_SD_sectors(u32 address,u16 count,u8* SDbuffer)
 // --------------------------------------------------------------------
 u32 IWRAM_CODE Write_SD_sectors(u32 address,u16 count, u8* SDbuffer)
 {
+#ifdef EZ_SIM
+	return 0;  // the preview's SD card is read-only
+#endif
 	SD_Enable();
 	SD_Read_state();
 	u16 i;
@@ -448,6 +455,9 @@ void IWRAM_CODE Set_AUTO_save(u16  mode)
 
 void IWRAM_CODE Check_FW_update(u16 Current_FW_ver,u16 Built_in_ver)
 {
+#ifdef EZ_SIM
+	return;
+#endif
 	vu16 busy;
 	vu32 offset;
 	u32 offset_Y = 5;
