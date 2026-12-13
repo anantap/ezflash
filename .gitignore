@@ -5,3 +5,8 @@ kernel/*.gba
 kernel/*.elf
 kernel/*.map
 sim/build/
+omega/build/
+omega/build-sim/
+omega/*.gba
+omega/*.elf
+omega/*.map
