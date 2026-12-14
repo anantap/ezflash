@@ -89,7 +89,10 @@ Up / down choose (they wrap), A does it, B goes back to the game.
 - **Quit to menu** (the stock kernel's "Reset") ends the game and goes back to
   the browser, on that game: it switches the cart back to the kernel and
   restarts. What the game saved itself is already on the card, in its `.sav`.
-- Only its drawing and names changed. Quitting, save and load are EZ-FLASH's
+- Opening it keeps the game on screen while the menu saves it, then goes
+  black; closing it is black until the game is back. The stock menu showed the
+  game's graphics as coloured noise meanwhile.
+- Only its drawing, names and that order changed. Quitting, save and load are EZ-FLASH's
   own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
   kernel copies onto the end of each game, in 4 KB it keeps free there. The
   words are prerendered letters (`tools/make-ingame-art.py`), and

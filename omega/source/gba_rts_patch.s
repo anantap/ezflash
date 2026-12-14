@@ -422,8 +422,11 @@ backup_LCD:
 	ldmfd	sp!,{r0-r7,PC}
 
 @;------------------------------------------------------
-restore_LCD:
+restore_LCD:			@; r6: the game DISPCNT, set once VRAM is back
 	stmfd	sp!,{r0-r7,lr}
+	mov		r3,#0x4000000
+	bic		r1,r6,#0x1F00		@; meanwhile its mode, layers off: only its backdrop
+	strh	r1,[r3]
 	mov 	r0,#0x20
 	bl 		SetRampage
 	mov r0,#0x0E000000
@@ -438,6 +441,8 @@ restore_LCD:
 	bl 	ReadSram   	 @;(u32 address, u8 *data, u32 size)
 
 
+	mov		r3,#0x4000000
+	strh	r6,[r3]
 	ldmfd	sp!,{r0-r7,PC}
 @;------------------------------------------------------
 restore2_IO:        @; IOaddress, offset
@@ -498,6 +503,24 @@ loopbak:
 	ldrh  r6,[r7]     @;Displaly Control
 	stmfd	sp!,{r6}
 	
+	mov 	r3,#0x0	
+	strh 	r3,[r7,#0x54]	@;Bldy Brightness
+
+	strh 	r3,[r7,#0xBA]	@;DMA0CNT_H	0086game
+	strh 	r3,[r7,#0xC6]	@;DMA1CNT_H		
+	strh 	r3,[r7,#0xD2]	@;DMA2CNT_H	
+	strh 	r3,[r7,#0xDE]	@;DMA3CNT_H	
+	@;mov 	r2,#0	
+	strh 	r3,[r7,#208]  @;IME =0 Disable
+
+	strh 	r3,[r7,#REG_SOUNDCNT_X] @;sound off
+
+@; the game stays on screen while it is kept in SRAM; the stock menu switched
+@; to mode 3 first, which showed the game graphics as noise meanwhile
+	bl 		backup_LCD
+	bic		r6,r6,#0x1F00		@; its layers off while VRAM is cleared
+	strh	r6,[r7]
+	bl 		clean_screen
 	mov 	r3,#0x0100
 	strh 	r3,[r7,#0x20]	@;Rotation/Scaling BG2P
 	strh 	r3,[r7,#0x26]			
@@ -506,22 +529,8 @@ loopbak:
 	strh 	r3,[r7,#0x24]		
 	str 	r3,[r7,#0x28]	@;BG2X/Y
 	str 	r3,[r7,#0x2c]	
-	
-	strh 	r3,[r7,#0x54]	@;Bldy Brightness
-
-	strh 	r3,[r7,#0xBA]	@;DMA0CNT_H	0086game
-	strh 	r3,[r7,#0xC6]	@;DMA1CNT_H		
-	strh 	r3,[r7,#0xD2]	@;DMA2CNT_H	
-	strh 	r3,[r7,#0xDE]	@;DMA3CNT_H	
 	ldr  	r6,=0x403 		@;MODE_3 | BG2_ENABLE
 	strh 	r6,[r7]	
-	@;mov 	r2,#0	
-	strh 	r3,[r7,#208]  @;IME =0 Disable
-
-	strh 	r3,[r7,#REG_SOUNDCNT_X] @;sound off
-			
-	bl 		backup_LCD
-	bl 		clean_screen
 
 @; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
 	mov		r11,#0				@; the row the square is on
@@ -578,8 +587,7 @@ A_pressed:
 b_pressed_quit:	
 	ldmfd	sp!,{r6}
 	mov		r7,#0x4000000
-	strh 	r6,[r7] @;re Displaly Control
-	bl 		restore_LCD	
+	bl 		restore_LCD			@; puts Displaly Control back too
 save_exit:
 		
 	mov		r7,#0x4000000
@@ -662,8 +670,7 @@ wram_2000000:
 	@;06000000-06017FFF   VRAM - Video RAM          (96 KBytes)
 	ldmfd	sp!,{r6}
 	ldr		r7,=0x4000000
-	strh 	r6,[r7] @;re
-	bl 		restore_LCD		
+	bl 		restore_LCD			@; puts Displaly Control back too
 		
 	mov 	r0,#0x90
 	bl 		SetRampage	
@@ -1010,8 +1017,7 @@ igm_word:
 	add		r6,r6,r1			@; left edge on screen
 	add		r7,r7,r2			@; top row on screen
 	mov		r8,#480
-	mla		r7,r8,r7,r6			@; first pixel, in halfwords: y*240*2 is r7*480
-	sub		r7,r7,r6
+	mul		r7,r8,r7			@; first pixel: y*480 + x*2 bytes into VRAM
 	add		r7,r7,r6,lsl #1
 	add		r7,r7,#0x6000000
 	add		r10,r4,#1
