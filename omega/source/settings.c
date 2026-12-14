@@ -57,6 +57,7 @@ static const Row rows[] = {
 	{ VALUE, S_NONE, "Settings", "START" },
 	{ VALUE, S_NONE, "Save settings", "START" },
 	{ VALUE, S_NONE, "Leave unsaved", "B" },
+	{ VALUE, S_NONE, "Section back / on", "L  R" },
 	{ VALUE, S_NONE, "Multiboot", "L + A" },
 	{ VALUE, S_NONE, "Delete file", "L + START" },
 	{ HEAD, S_NONE, "About", 0 },
@@ -226,24 +227,22 @@ static void change(const Row *r, int d)
 
 // ---- drawing ---------------------------------------------------------------------
 
-static void square(int x, int base) { ui_fill(x, base - 6, 4, 4, UI_BLUE); }
+// Ukur's square, marking the setting you're on: in the margin, so the names don't move
+static void mark(int base) { ui_fill(7, base - 8, 5, 5, UI_BLUE); }
 
 static void row_value(const Row *r, int base, int focus)
 {
 	char t[40];
 	switch (r->kind) {
 	case TOGGLE:
-		if (val[r->id]) { int w = ui_name(RIGHT, base, "On", UI_INK, 2); square(RIGHT - w - 8, base); }
-		else ui_name(RIGHT, base, "Off", UI_MUTE, 2);
+		ui_name(RIGHT, base, val[r->id] ? "On" : "Off", val[r->id] ? UI_INK : UI_MUTE, 2);
 		break;
 	case CHOICE: {
 		static const char *const opt[2] = { "English", "\xD6\xD0\xCE\xC4" };   // 中文
 		int x = RIGHT;
 		for (int j = 1; j >= 0; j--) {
 			int sel = val[r->id] == j;
-			int w = ui_name(x, base, opt[j], sel ? UI_INK : UI_MUTE, 2);
-			if (sel) square(x - w - 8, base);
-			x -= w + 20;
+			x -= ui_name(x, base, opt[j], sel ? UI_INK : UI_MUTE, 2) + 16;
 		}
 		break;
 	}
@@ -283,6 +282,7 @@ static void draw(void)
 			int on = i == focus, base = y + 16;
 			ui_name(UI_M, base, r->name, on ? UI_INK : UI_MUTE, 0);
 			row_value(r, base, on);
+			if (on) mark(base);
 		}
 		ui_fill(UI_M, y + ROW - 1, UI_W - 2 * UI_M, 1, UI_HAIR);
 	}
@@ -290,6 +290,7 @@ static void draw(void)
 	ui_bg(0, 0, UI_W, LIST_Y);
 	ui_name(UI_CX, UI_TOP_BASE, "Settings", UI_INK, 1);
 	ui_name(UI_M, UI_TOP_BASE, saved ? "Saved" : "Save", focus < 0 || saved ? UI_INK : UI_MUTE, 0);
+	if (focus < 0 && !saved) mark(UI_TOP_BASE);
 	ui_present_all();
 }
 
@@ -298,6 +299,24 @@ static int next_row(int i, int d)
 	for (int j = i + d; j >= 0 && j < NROWS; j += d)
 		if (rows[j].kind != HEAD) return j;
 	return d < 0 ? -1 : i;
+}
+
+// L / R: to the first setting of the previous / next section, its label at the top
+static void jump_section(int d)
+{
+	int h = -1;                                       // the section the focus is in
+	for (int i = 0; i < focus; i++) if (rows[i].kind == HEAD) h = i;
+	int to = -1;
+	if (d > 0) {
+		for (int i = (h < 0 ? 0 : h + 1); i < NROWS; i++) if (rows[i].kind == HEAD) { to = i; break; }
+	} else if (focus >= 0) {
+		to = h;
+		for (int i = h - 1; i >= 0; i--) if (rows[i].kind == HEAD) { to = i; break; }
+	}
+	if (to < 0) return;
+	focus = next_row(to, 1);
+	scroll_to = to * ROW;
+	if (scroll_to > NROWS * ROW - LIST_H) scroll_to = NROWS * ROW - LIST_H;
 }
 
 static void keep_in_view(void)
@@ -337,6 +356,7 @@ void settings_screen(void)
 		if (down & KEY_B) break;                      // leave without saving
 		if (rep & KEY_UP) { focus = focus < 0 ? -1 : next_row(focus, -1); dirty = 1; }
 		if (rep & KEY_DOWN) { focus = next_row(focus, 1); dirty = 1; }
+		if (down & (KEY_L | KEY_R)) { jump_section(down & KEY_L ? -1 : 1); dirty = 1; }
 		if (focus >= 0) {
 			const Row *r = &rows[focus];
 			if (rep & (KEY_LEFT | KEY_RIGHT)) { change(r, (rep & KEY_LEFT) ? -1 : 1); dirty = 1; }

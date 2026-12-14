@@ -50,6 +50,7 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
   game clock, the in-game add-ons (reset, save state, sleep, patch engine), the
   sleep and menu key combinations, the buttons, and the version.
+  The blue square marks the setting you're on; L and R jump a section back or on.
 - The loading screen says which add-ons the game starts with.
 - **Not in this menu:** NOR (writing games to the cart's own memory), the
   per-game cheat picker, and choosing a save type by hand. The stock code for
