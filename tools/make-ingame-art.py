@@ -4,14 +4,15 @@
 The in-game menu runs inside the game, from code the kernel copies onto the
 end of the ROM, so it can't use the kernel's font routines. It draws a few
 fixed words instead, from the letters they need, prerendered here in Geist at
-the menu's size: 4 bits a pixel (low nibble first), each letter cut to its box.
+the menu's size: 2 bits a pixel (4 shades, lowest bits first), each letter cut
+to its box. At this size 4 shades look the same as 16, at half the room.
 
 Room is tight: the kernel keeps 0x1000 bytes at the end of a game for the
 whole patch (PATCH_LENGTH in GBApatch.c), so the letters are stored once and
 each word is a list of (x, letter), placed as Geist places them, kerning kept.
 
-It draws on black, so a pixel needs no blending: cover 1..15 picks one of
-15 shades of the text colour from a table, also made here.
+It draws on black, so a pixel needs no blending: cover 1..3 picks one of
+3 shades of the text colour from a table, also made here.
 
   tools/make-ingame-art.py        (needs Pillow)
 """
@@ -52,10 +53,12 @@ def glyph(c, font):
     px = im.load()
     out = bytearray()
     for y in range(y0, y1):
-        for x in range(x0, x1, 2):
-            lo = (px[x, y] * 15 + 127) // 255
-            hi = (px[x + 1, y] * 15 + 127) // 255 if x + 1 < x1 else 0
-            out.append(lo | hi << 4)
+        for x in range(x0, x1, 4):
+            b = 0
+            for k in range(4):
+                if x + k < x1:
+                    b |= ((px[x + k, y] * 3 + 127) // 255) << (2 * k)
+            out.append(b)
     return x0 - 8, y0, x1 - x0, y1 - y0, bytes(out)
 
 
@@ -67,15 +70,15 @@ def main():
         "@ #included by gba_rts_patch.s.",
         "@ A word: .hword width, then .byte x, letter pairs, ended by 0xFF.",
         "@ A letter (igm_letters + its .hword offset in igm_letter_at): .byte w, h,",
-        "@ dx (signed, from the pen), dy (from the top of the line), then 4-bit",
-        "@ cover, low nibble first, rows padded to bytes.",
+        "@ dx (signed, from the pen), dy (from the top of the line), then 2-bit",
+        "@ cover, lowest bits first, rows padded to bytes.",
         "",
         f"@ IGM_BASE = {BASE} (in gba_rts_patch.s): rows above the baseline",
         "",
         "\t.align 1",
     ]
     for name, (r, g, b) in COLOURS:
-        shades = [0] + [bgr15(r * k // 15, g * k // 15, b * k // 15) for k in range(1, 16)]
+        shades = [0] + [bgr15(r * k // 3, g * k // 3, b * k // 3) for k in range(1, 4)]
         lines.append(f"{name}:")
         lines.append("\t.hword " + ",".join(f"0x{v:04X}" for v in shades))
     size = 0

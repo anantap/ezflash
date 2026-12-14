@@ -501,6 +501,8 @@ loopbak:
 	stmfd	sp!,{r3}		
 	
 	ldrh  r6,[r7]     @;Displaly Control
+	ldrh	r1,[r7,#0x50]		@; and BLDCNT, in its top half
+	orr		r6,r6,r1,lsl #16
 	stmfd	sp!,{r6}
 	
 	mov 	r3,#0x0	
@@ -517,6 +519,9 @@ loopbak:
 
 @; the game stays on screen while it is kept in SRAM; the stock menu switched
 @; to mode 3 first, which showed the game graphics as noise meanwhile
+	mov		r0,#0				@; the game fades out
+	mov		r1,#2
+	bl		igm_fade
 	bl 		backup_LCD
 	bic		r6,r6,#0x1F00		@; its layers off while VRAM is cleared
 	strh	r6,[r7]
@@ -534,6 +539,11 @@ loopbak:
 
 @; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
 	mov		r11,#0				@; the row the square is on
+	bl		igm_draw
+	mov		r0,#16				@; the menu fades in
+	mvn		r1,#1
+	bl		igm_fade
+	b		waitSeletc
 begin_show:
 	bl		igm_draw
 waitSeletc:
@@ -586,8 +596,16 @@ A_pressed:
 @;ingamemenu_exit:
 b_pressed_quit:	
 	ldmfd	sp!,{r6}
+	mov		r0,#0				@; the menu fades out
+	mov		r1,#2
+	bl		igm_fade
 	mov		r7,#0x4000000
 	bl 		restore_LCD			@; puts Displaly Control back too
+	mov		r0,#16				@; the game fades in
+	mvn		r1,#1
+	bl		igm_fade
+	mov		r1,r6,lsr #16		@; its own BLDCNT
+	strh	r1,[r7,#0x50]
 save_exit:
 		
 	mov		r7,#0x4000000
@@ -671,6 +689,8 @@ wram_2000000:
 	ldmfd	sp!,{r6}
 	ldr		r7,=0x4000000
 	bl 		restore_LCD			@; puts Displaly Control back too
+	mov		r1,r6,lsr #16		@; and BLDCNT (BLDY is 0 since the menu faded in)
+	strh	r1,[r7,#0x50]
 		
 	mov 	r0,#0x90
 	bl 		SetRampage	
@@ -960,7 +980,25 @@ IGM_HAIR	= 0x1084	@; #262626
 IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
 	.arm
 	.align 2
-@; r0 = rows: Reset, Save state, Load state, and Cheats when the game has any
+@; Darkens the screen BLDY = r0, then r0 + r1 a frame on, while within 0..16
+@; (brightness down on every layer and the backdrop). Uses r0-r3.
+igm_fade:
+	mov		r3,#0x4000000
+	mov		r2,#0xFF
+	strh	r2,[r3,#0x50]
+1:	strh	r0,[r3,#0x54]
+2:	ldrh	r2,[r3,#6]			@; to the start of the next VBlank
+	cmp		r2,#160
+	beq		2b
+3:	ldrh	r2,[r3,#6]
+	cmp		r2,#160
+	bne		3b
+	add		r0,r0,r1
+	cmp		r0,#16
+	bls		1b
+	bx		lr
+
+@; r0 = rows: Quit to menu, Save state, Load state, and Cheats when the game has any
 igm_count:
 	adrl	r0,Cheat_count
 	ldr		r0,[r0]
@@ -1020,13 +1058,14 @@ igm_word:
 	mul		r7,r8,r7			@; first pixel: y*480 + x*2 bytes into VRAM
 	add		r7,r7,r6,lsl #1
 	add		r7,r7,#0x6000000
-	add		r10,r4,#1
-	mov		r10,r10,lsr #1		@; bytes a row
+	add		r10,r4,#3
+	mov		r10,r10,lsr #2		@; bytes a row: 4 pixels a byte
 2:	mov		r8,#0
-3:	ldrb	r9,[r0,r8,lsr #1]
-	tst		r8,#1
-	movne	r9,r9,lsr #4
-	ands	r9,r9,#15
+3:	ldrb	r9,[r0,r8,lsr #2]
+	and		r12,r8,#3
+	mov		r12,r12,lsl #1
+	mov		r9,r9,lsr r12
+	ands	r9,r9,#3
 	movne	r9,r9,lsl #1
 	ldrneh	r9,[r3,r9]
 	addne	r12,r7,r8,lsl #1
@@ -1062,7 +1101,7 @@ igm_draw:
 	add		r2,r5,#(16-IGM_BASE)
 	adrl	r3,c_mute
 	cmp		r4,r11
-	subeq	r3,r3,#32			@; c_ink: just before c_mute
+	subeq	r3,r3,#8			@; c_ink: just before c_mute
 	bl		igm_word
 	mov		r0,#16				@; the hairline under it
 	add		r1,r5,#(IGM_ROW-1)

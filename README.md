@@ -89,13 +89,14 @@ Up / down choose (they wrap), A does it, B goes back to the game.
 - **Quit to menu** (the stock kernel's "Reset") ends the game and goes back to
   the browser, on that game: it switches the cart back to the kernel and
   restarts. What the game saved itself is already on the card, in its `.sav`.
-- Opening it keeps the game on screen while the menu saves it, then goes
-  black; closing it is black until the game is back. The stock menu showed the
-  game's graphics as coloured noise meanwhile.
+- The game fades out, the menu fades in, and back the other way (about an
+  eighth of a second each, with the GBA's own brightness fade). The screen
+  stays black while the menu keeps and restores the game's picture; the stock
+  menu showed the game's graphics as coloured noise meanwhile.
 - Only its drawing, names and that order changed. Quitting, save and load are EZ-FLASH's
   own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
   kernel copies onto the end of each game, in 4 KB it keeps free there. The
-  words are prerendered letters (`tools/make-ingame-art.py`), and
+  words are prerendered letters in 4 shades (`tools/make-ingame-art.py`), and
   `tools/build.sh` stops if the menu outgrows those 4 KB.
 - It opens when Save state is on together with Quit to menu or Sleep (or with
   cheats). With Quit to menu on and Save state off, the menu keys quit straight
