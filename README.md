@@ -60,6 +60,30 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   memory timings, one scale redraws in about 15 ms, under a frame. Presses are
   caught in the VBlank interrupt, so a slower frame can't drop one.
 
+### In-game menu
+
+| Menu keys, in a game | With cheats | Save state off |
+|---|---|---|
+| ![](docs/omega/20-ingame-menu.png) | ![](docs/omega/21-ingame-cheats.png) | ![](docs/omega/22-ingame-save-off.png) |
+
+The menu that opens over a game (the menu keys from Settings) is drawn in the
+same style: "Paused", the rows in Geist, the blue square on the row you're on.
+Up / down choose (they wrap), A does it, B goes back to the game.
+**Cheats** only shows when the game has cheats, and A switches it On or Off.
+
+- Only its drawing changed. Reset, save and load are EZ-FLASH's own code, as
+  before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
+  kernel copies onto the end of each game, in 4 KB it keeps free there. The
+  words are prerendered letters (`tools/make-ingame-art.py`), and
+  `tools/build.sh` stops if the menu outgrows those 4 KB.
+- It opens when Save state is on together with Reset or Sleep (or with
+  cheats). With Save state the only add-on there is no menu, as in the stock
+  kernel: L + R + SELECT saves and L + R + START loads. Settings lists them
+  under Keys.
+- Tested in mGBA with a stand-in game (`sim/ingame/`): drawing, moving, B back
+  to the game, Cheats On / Off and the "Save state is off" line. Saving,
+  loading and reset jump into the game itself and need a real cart to test.
+
 The earlier MinUI-style look for this cart is in the git history, up to commit
 `c5e03a7`.
 
@@ -118,6 +142,7 @@ With devkitPro installed, skip `setup-toolchain.sh` and set `DEVKITPRO`.
 tools/build.sh omega sim        # → out/omega-preview.gba, opens in any mGBA
 tools/build.sh de sim           # → out/de-preview.gba
 sim/shots.sh omega              # plays sim/tour-omega.txt headless → out/shots/*.png
+sim/ingame/shots.sh             # the in-game menu over a stand-in game → out/shots-ingame/
 ```
 
 See [sim/README.md](sim/README.md).
@@ -128,6 +153,8 @@ See [sim/README.md](sim/README.md).
   official commit it started from; the git history shows every change since.
 - `omega/source/ui/`, `kernel/source/ui/`: each menu's drawing, text, widgets
   and theme (`ui.h`).
+- `omega/source/gba_rts_patch.s`: the in-game menu; `tools/make-ingame-art.py`
+  makes its words (`ingame_menu_art.inc`).
 - `tools/make-fonts.py`: bakes Inter (DE) and Geist (Omega) into each `ui_fonts.c`.
 - `sim/`: the emulator preview and screenshot runner.
 

@@ -35,6 +35,15 @@ check_ewram() {
 # The stock DE kernel already ends at 0x02040268: the last 616 bytes of its
 # 24 KB cheat buffer (pCHEAT) wrap onto the start of EWRAM. That is EZ-FLASH's
 # own layout, left as shipped; the check only stops it from growing.
+# The in-game menu (gba_rts_patch.s) is copied onto the end of each game, in
+# the 0x1000 bytes GBApatch.c keeps there (PATCH_LENGTH): it has to fit.
+check_patch() {
+  local a b
+  a=$(arm-none-eabi-nm "$1" | awk '$3 == "RTS_ReplaceIRQ_start" { print $1 }')
+  b=$(arm-none-eabi-nm "$1" | awk '$3 == "no_CHEAT_end" { print $1 }')
+  [ $((16#$b - 16#$a)) -le $((0x1000)) ] && return
+  echo "$1: in-game menu is $((16#$b - 16#$a)) bytes, over the 4096 kept for it" >&2; exit 1
+}
 case "$CART" in omega) EWRAM_END=02040000 ;; de) EWRAM_END=02040268 ;; esac
 
 if [ "${2:-}" = sim ]; then
@@ -42,6 +51,7 @@ if [ "${2:-}" = sim ]; then
     python3 "$ROOT/sim/make-sdcard.py" "$ROOT/out/sdcard.bin"
   make -s -C "$DIR" BUILD=build-sim SIM=1 TARGET=preview
   check_ewram "$DIR/preview.elf" $EWRAM_END
+  check_patch "$DIR/preview.elf"
   python3 "$ROOT/sim/pack-preview.py" "$DIR/preview.gba" "$IMAGE" \
     "$ROOT/out/sdcard.bin" "$ROOT/out/$CART-preview.gba"
   exit 0
@@ -50,6 +60,7 @@ fi
 
 make -s -C "$DIR" TARGET=$TARGET
 check_ewram "$DIR/$TARGET.elf" $EWRAM_END
+check_patch "$DIR/$TARGET.elf"
 python3 - "$DIR/$TARGET.gba" "$IMAGE" "$ROOT/out/$TARGET.bin" <<'PY'
 import sys
 gba, img, out = sys.argv[1:]

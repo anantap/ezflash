@@ -47,6 +47,9 @@ static const Row rows[] = {
 	{ HEAD, S_NONE, "Keys", 0 },
 	{ KEYS, S_SLEEPKEYS, "Sleep keys", 0 },
 	{ KEYS, S_MENUKEYS, "Menu keys", 0 },
+	/* with Save state the only add-on there is no menu: these are fixed */
+	{ VALUE, S_NONE, "Quick save", "L + R + SELECT" },
+	{ VALUE, S_NONE, "Quick load", "L + R + START" },
 	{ HEAD, S_NONE, "Buttons", 0 },
 	{ VALUE, S_NONE, "Folders or games", "UP  DOWN" },
 	{ VALUE, S_NONE, "Slide", "LEFT  RIGHT" },

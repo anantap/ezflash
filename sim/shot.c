@@ -3,6 +3,7 @@
 //   shot ROM SCRIPT OUTDIR
 // Script lines:  wait FRAMES | press KEY [FRAMES] | hold KEY | release | shot NAME
 //                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
+// Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM.
 // Keys: A B SELECT START RIGHT LEFT UP DOWN R L (hold combines: hold L+START)
 #include <mgba/core/core.h>
 #include <mgba/core/config.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <mgba/internal/arm/arm.h>
+#include <mgba/internal/gba/gba.h>
 
 static const char *names[] = {"A","B","SELECT","START","RIGHT","LEFT","UP","DOWN","R","L"};
 static int keymask(const char *s) {
@@ -38,6 +40,10 @@ int main(int argc, char **argv) {
 	core->setVideoBuffer(core, fb, w);
 	if (!mCoreLoadFile(core, argv[1])) { fprintf(stderr, "can't load\n"); return 1; }
 	core->reset(core);
+	// SHOT_SRAM512=1: 64 KB of SRAM, as the Omega gives a game (the in-game
+	// menu keeps the screen there); mGBA's own guess is 32 KB
+	if (getenv("SHOT_SRAM512"))
+		GBASavedataInitSRAM512(&((struct GBA *)core->board)->memory.savedata);
 	FILE *sc = fopen(argv[2], "r");
 	char line[256]; int held = 0;
 	while (fgets(line, sizeof line, sc)) {

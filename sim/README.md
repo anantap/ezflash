@@ -21,3 +21,22 @@ sim/shots.sh de            # the DE: sim/tour.txt
 ```
 
 `shots.sh` needs `libmgba-dev` and ImageMagick (Linux).
+
+## The in-game menu
+
+`sim/ingame/` is a stand-in game: a mode 3 picture that copies the in-game
+menu (`omega/source/gba_rts_patch.s`) into EWRAM, as the kernel copies it onto
+the end of a game, and opens it. START opens it with save state on and no
+cheats; SELECT with save state off and two cheats. A lamp top left shows the
+cheat switch the menu left (green on, red off).
+
+```
+sim/ingame/build.sh             # → out/ingame-test.gba
+sim/ingame/shots.sh             # plays sim/ingame/script.txt → out/shots-ingame/*.png
+```
+
+`shot` runs it with `SHOT_SRAM512=1` (64 KB of SRAM): the menu keeps the
+game's screen in SRAM. The cart switches SRAM pages for the last 11 KB of it;
+mGBA doesn't, so in the emulator the top 22 rows come back wrong after the
+menu closes. Reset, Save and Load jump into the game's own interrupt handler
+and aren't tested here.

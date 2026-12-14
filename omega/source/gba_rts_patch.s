@@ -1,11 +1,13 @@
 @;--------------------------------------------------------------------
-	.section   	.iwram,"ax",%progbits
+	@; In ROM: the kernel only copies this onto the end of each game it patches.
+	.section   	.text.rts_patch,"ax",%progbits
 		
 	.global  RTS_ReplaceIRQ_start
 	.global  RTS_ReplaceIRQ_end
 	.global  RTS_Return_address_L
 	.global  RTS_Sleep_key
 	.global  RTS_Reset_key
+	.global  ingamemenu_now		@; for the test ROM in sim/ingame
 	@;.global  RTS_Wakeup_key
 	.global	 RTS_switch
 	.global	 Cheat_count
@@ -521,57 +523,10 @@ loopbak:
 	bl 		backup_LCD
 	bl 		clean_screen
 
-@; start
-	mov		r11,#0	
+@; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
+	mov		r11,#0				@; the row the square is on
 begin_show:
-	mov		r12,#0
-	@;cmp		r11,#0
-	@;movlt	r11,#0
-	
-	adrl  r8,ingameMENU
-	mov		r9,#40		 @;Y
-	mov		r10,#86    @;X	
-	
-showAll:	
-	adrl  r7,Cheat_count
-	ldr		r7,[r7]
-	cmp 	r7,#0x0
-	beq   no_cheat  
-	cmp		r11,#0
-	movlt	r11,#4
-	cmp		r11,#5
-	@;movge	r11,#4
-	moveq	r11,#0
-	ldrb	r0,[r8],#+1
-	cmp		r0,#0xA5
-	beq		waitSeletc	
-	b  		showMENU
-no_cheat:
-	cmp		r11,#0
-	movlt	r11,#2
-	cmp		r11,#3
-	@;movge	r11,#2
-	moveq	r11,#0
-	ldrb	r0,[r8],#+1
-	cmp		r0,#0x43 @;'C'
-	beq		waitSeletc
-		
-showMENU:
-	cmp		r0,#0
-	addeq	r9,#16
-	moveq	r10,#86
-	addeq	r12,#1
-	beq		showAll
-	mov		r1,r10
-	add		r2,r9,#0
-	cmp		r12,r11
-	ldreq		r3,=0x6A80 @;select
-	ldrne		r3,=0x7FFF 
-	bl		printchar    @; r0 ch£¬ r1, X  £¬ r2, Y , r3 color
-
-	add		r10,#8
-	b			showAll
-
+	bl		igm_draw
 waitSeletc:
 	ldr		r0,=0x3FF		@;No key press
 	ldr		r8,=0x4000130
@@ -583,34 +538,41 @@ pressdown:
 	ldrh	r9,[r8]
 	cmp		r9,r0
 	bne		pressdown
-	
-	ldr		r0,=0x3BF		;@up
-	cmp		r12,r0
-	subeq	r11,#1
-	beq		begin_show
-	ldr		r0,=0x37F		;@down
-	cmp		r12,r0
-	addeq	r11,#1
-	beq		begin_show
-	ldr		r0,=0x3FE		;@A
-	cmp		r12,r0
+
+	bl		igm_count			@; r0: rows
+	ldr		r1,=0x3BF		@;up
+	cmp		r12,r1
+	bne		1f
+	subs	r11,r11,#1
+	addlt	r11,r11,r0			@; round to the last
+	b		begin_show
+1:	ldr		r1,=0x37F		@;down
+	cmp		r12,r1
+	bne		2f
+	add		r11,r11,#1
+	cmp		r11,r0
+	movge	r11,#0				@; round to the first
+	b		begin_show
+2:	ldr		r1,=0x3FE		@;A
+	cmp		r12,r1
 	beq		A_pressed
-	ldr		r0,=0x3FD		;@B 
-	cmp		r12,r0
+	ldr		r1,=0x3FD		@;B 
+	cmp		r12,r1
 	moveq	r11,#5
 	beq		b_pressed_quit
 	b		waitSeletc
 A_pressed:	
-	cmp			r11,#0 
-	beq			reset_now	
-	cmp			r11,#1	
-	beq			call_Save
-	cmp			r11,#2
-	beq			call_Load
-	cmp			r11,#3
-	beq			call_CheatON
-	cmp			r11,#4
-	beq			call_CheatOFF
+	cmp		r11,#0 
+	beq		reset_now	
+	cmp		r11,#1	
+	beq		call_Save
+	cmp		r11,#2
+	beq		call_Load
+	bl		igm_cheat_on		@; Cheats: switch them the other way
+	cmp		r0,#1
+	beq		call_CheatOFF
+	b		call_CheatON
+	.ltorg
 	@;-------------------------------------
 @;ingamemenu_exit:
 b_pressed_quit:	
@@ -933,20 +895,14 @@ spin3_load:
 	ldr 	pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine		
 
 	@;===================================================	
-errorRTS:
-	adrl  r8,s_badRTS
-	mov		r9,#145	   @;Y
-	mov		r10,#64    @;X
-showerror:	
-	ldrb	r0,[r8],#+1
-	cmp		r0,#0x00
-	beq		enderror
-	mov		r1,r10
-	add		r2,r9,#0
-	mov	  r3,#0x1F  @;red
-	bl		printchar    @; r0 char£¬ r1, X  £¬ r2, Y , r3 color
-	add		r10,#8
-	b			showerror
+errorRTS:						@; Save state is off: say so under the list
+	adrl	r0,w_rts_off
+	ldrh	r1,[r0]
+	rsb		r1,r1,#240
+	mov		r1,r1,lsr #1
+	mov		r2,#(144-IGM_BASE)
+	adrl	r3,c_mute
+	bl		igm_word
 enderror:	
 waitB:
 	ldr		r0,=0x3FF		@;No key press
@@ -987,43 +943,158 @@ call_CheatOFF:
 CheatONOFF:	
 	.word	 0x03007FE0
 	@;===================================================	
-draw_plot:
-	MOV     R11, #0xF0
-	MLA     R3, R1, R11, R0
-	MOV     R3, R3,LSL#1
-	ADD     R3, R3, #0x6000000
-	STRH    R2, [R3]
-	BX			LR
-		@;===================================================	
-printchar:	@; r0 ´òÓ¡µÄ×Ö·û£¬ r1, X  £¬ r2, Y , r3 ÑÕÉ«
-	STMFD   SP!, {R8-R11,LR}
-	MOV     R8, R1
-	MOV     R6, R2
-	MOV     R9, R3
-	MOV     R10, #0x80
-	ADRL     R4, ASCII
-	SUB     R0, R0, #0x41
-	ADD     R4, R4, R0,LSL#4
-	ADD     R7, R4, #0x10
+@;===================================================
+@; The drawing of the menu: words prerendered in Geist (ingame_menu_art.inc) on
+@; black, the same layout as the Settings list of the kernel.
+IGM_BASE	= 12		@; rows of a word above its baseline (tools/make-ingame-art.py)
+IGM_ROW0	= 32		@; top of the first row
+IGM_ROW		= 24
+IGM_HAIR	= 0x1084	@; #262626
+IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
+	.arm
+	.align 2
+@; r0 = rows: Reset, Save state, Load state, and Cheats when the game has any
+igm_count:
+	adrl	r0,Cheat_count
+	ldr		r0,[r0]
+	cmp		r0,#0
+	movne	r0,#4
+	moveq	r0,#3
+	bx		lr
 
-loc_A0DD7C:                             
-	MOV     R5, #0
-loc_A0DD80:
-	LDRB    R3, [R4]
-	ANDS    R3, R3, R10,ASR R5
-	MOVNE   R2, R9
-	MOVNE   R1, R6
-	ADDNE   R0, R5, R8
-	BLNE    draw_plot
-	ADD     R5, R5, #1
-	CMP     R5, #8
-	BNE     loc_A0DD80
-	ADD     R4, R4, #1
-	CMP     R4, R7
-	ADD     R6, R6, #1
-	BNE     loc_A0DD7C
+@; r0 = 1 while cheats run
+igm_cheat_on:
+	adrl	r0,CheatONOFF
+	ldr		r0,[r0]
+	ldr		r0,[r0]
+	bx		lr
 
-	LDMFD   SP!, {R8-R11,PC}
+@; fills r2 x r3 pixels at r0, r1 with r12
+igm_fill:
+	stmfd	sp!,{r4-r6,lr}
+	mov		r4,#0x6000000
+	mov		r5,#480
+	mla		r4,r1,r5,r4
+	add		r4,r4,r0,lsl #1
+1:	mov		r6,#0
+2:	add		r5,r4,r6,lsl #1
+	strh	r12,[r5]
+	add		r6,r6,#1
+	cmp		r6,r2
+	blt		2b
+	add		r4,r4,#480
+	subs	r3,r3,#1
+	bne		1b
+	ldmfd	sp!,{r4-r6,pc}
+
+@; draws word r0 with its left edge at r1, its top row at r2, shades from table r3
+igm_word:
+	stmfd	sp!,{r4-r11,lr}
+	add		r0,r0,#2			@; past its width
+	mov		r11,r0
+1:	ldrb	r4,[r11],#1			@; x of the letter in the word
+	cmp		r4,#255
+	ldmeqfd	sp!,{r4-r11,pc}
+	ldrb	r5,[r11],#1			@; the letter
+	adrl	r6,igm_letter_at
+	mov		r5,r5,lsl #1
+	ldrh	r5,[r6,r5]
+	adrl	r0,igm_letters
+	add		r0,r0,r5
+	ldrb	r4,[r0],#1			@; w
+	ldrb	r5,[r0],#1			@; h
+	ldrsb	r6,[r0],#1			@; dx
+	ldrsb	r7,[r0],#1			@; dy
+	ldrb	r8,[r11,#-2]
+	add		r6,r6,r8
+	add		r6,r6,r1			@; left edge on screen
+	add		r7,r7,r2			@; top row on screen
+	mov		r8,#480
+	mla		r7,r8,r7,r6			@; first pixel, in halfwords: y*240*2 is r7*480
+	sub		r7,r7,r6
+	add		r7,r7,r6,lsl #1
+	add		r7,r7,#0x6000000
+	add		r10,r4,#1
+	mov		r10,r10,lsr #1		@; bytes a row
+2:	mov		r8,#0
+3:	ldrb	r9,[r0,r8,lsr #1]
+	tst		r8,#1
+	movne	r9,r9,lsr #4
+	ands	r9,r9,#15
+	movne	r9,r9,lsl #1
+	ldrneh	r9,[r3,r9]
+	addne	r12,r7,r8,lsl #1
+	strneh	r9,[r12]
+	add		r8,r8,#1
+	cmp		r8,r4
+	blt		3b
+	add		r0,r0,r10
+	add		r7,r7,#480
+	subs	r5,r5,#1
+	bne		2b
+	b		1b
+
+@; the whole menu, with the square on row r11
+igm_draw:
+	stmfd	sp!,{r4-r10,lr}
+	bl		clean_screen
+	adrl	r0,w_paused			@; the title, centred
+	ldrh	r1,[r0]
+	rsb		r1,r1,#240
+	mov		r1,r1,lsr #1
+	mov		r2,#(20-IGM_BASE)
+	adrl	r3,c_ink
+	bl		igm_word
+	bl		igm_count
+	mov		r10,r0
+	mov		r4,#0				@; row
+	mov		r5,#IGM_ROW0		@; its top
+4:	adrl	r6,igm_names
+	ldr		r0,[r6,r4,lsl #2]
+	add		r0,r6,r0
+	mov		r1,#16
+	add		r2,r5,#(16-IGM_BASE)
+	adrl	r3,c_mute
+	cmp		r4,r11
+	subeq	r3,r3,#32			@; c_ink: just before c_mute
+	bl		igm_word
+	mov		r0,#16				@; the hairline under it
+	add		r1,r5,#(IGM_ROW-1)
+	mov		r2,#208
+	mov		r3,#1
+	ldr		r12,=IGM_HAIR
+	bl		igm_fill
+	cmp		r4,r11				@; the square, in the margin
+	bne		5f
+	mov		r0,#7
+	add		r1,r5,#8
+	mov		r2,#5
+	mov		r3,#5
+	ldr		r12,=IGM_BLUE
+	bl		igm_fill
+5:	add		r4,r4,#1
+	add		r5,r5,#IGM_ROW
+	cmp		r4,r10
+	blt		4b
+	cmp		r10,#4				@; On / Off for Cheats, on the right
+	bne		8f
+	bl		igm_cheat_on
+	cmp		r0,#1
+	bne		6f
+	adrl	r0,w_on
+	adrl	r3,c_ink
+	b		7f
+6:	adrl	r0,w_off
+	adrl	r3,c_mute
+7:	ldrh	r1,[r0]
+	rsb		r1,r1,#224
+	mov		r2,#(IGM_ROW0+3*IGM_ROW+16-IGM_BASE)
+	bl		igm_word
+8:	ldmfd	sp!,{r4-r10,pc}
+	.ltorg
+igm_names:
+	.word	w_reset-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
+	.align
 	.align
 register_list:
 	.hword 0x0000,0x0002,0x0004,0x0008,0x000A,0x000C,0x000E,0x0048
@@ -1038,104 +1109,11 @@ register_list:
 	.hword 0x0140,0x0150,0x0154,0x0200,0x0204,0x0208,0xFF00
 	.align
 @;------------------------------------------------	
-ASCII:	
-	.byte		0x00,0x00,0x10,0x38,0x6C,0xC6,0xC6,0xFE  @;// -A-
-	.byte		0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xFC,0x66,0x66,0x66,0x7C,0x66  @;// -B-
-	.byte		0x66,0x66,0x66,0xFC,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x3C,0x66,0xC2,0xC0,0xC0,0xC0  @;// -C-
-	.byte		0xC0,0xC2,0x66,0x3C,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xF8,0x6C,0x66,0x66,0x66,0x66  @; // -D-
-	.byte		0x66,0x66,0x6C,0xF8,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xFE,0x66,0x62,0x68,0x78,0x68  @;// -E-
-	.byte		0x60,0x62,0x66,0xFE,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xFE,0x66,0x62,0x68,0x78,0x68  @;// -F-
-	.byte		0x60,0x60,0x60,0xF0,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x3C,0x66,0xC2,0xC0,0xC0,0xDE  @;// -G-
-	.byte		0xC6,0xC6,0x66,0x3A,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xFE,0xC6  @;// -H-
-	.byte		0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x3C,0x18,0x18,0x18,0x18,0x18  @;// -I-
-	.byte		0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x1E,0x0C,0x0C,0x0C,0x0C,0x0C  @;// -J-
-	.byte		0xCC,0xCC,0xCC,0x78,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xE6,0x66,0x6C,0x6C,0x78,0x78  @;// -K-
-	.byte		0x6C,0x66,0x66,0xE6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xF0,0x60,0x60,0x60,0x60,0x60  @;// -L-
-	.byte		0x60,0x62,0x66,0xFE,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xC6,0xEE,0xFE,0xFE,0xD6,0xC6  @;// -M-
-	.byte		0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xC6,0xE6,0xF6,0xFE,0xDE,0xCE  @;// -N-
-	.byte		0xC6,0xC6,0xC6,0xC6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x38,0x6C,0xC6,0xC6,0xC6,0xC6  @;// -O-
-	.byte		0xC6,0xC6,0x6C,0x38,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xFC,0x66,0x66,0x66,0x7C,0x60  @;// -P-
-	.byte		0x60,0x60,0x60,0xF0,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x7C,0xC6,0xC6,0xC6,0xC6,0xC6  @;// -Q-
-	.byte		0xC6,0xD6,0xDE,0x7C,0x0C,0x0E,0x00,0x00
-
-	.byte		0x00,0x00,0xFC,0x66,0x66,0x66,0x7C,0x6C  @;// -R-
-	.byte		0x66,0x66,0x66,0xE6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x7C,0xC6,0xC6,0x60,0x38,0x0C  @;// -S-
-	.byte		0x06,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x7E,0x7E,0x5A,0x18,0x18,0x18  @;// -T-
-	.byte		0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6  @;// -U-
-	.byte		0xC6,0xC6,0xC6,0x7C,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6 @;// -V-
-	.byte		0xC6,0x6C,0x38,0x10,0x00,0x00,0x00,0x00
-	
-	.byte		0x00,0x00,0xC6,0xC6,0xC6,0xC6,0xC6,0xD6 @;// -W-
-	.byte		0xD6,0xFE,0x6C,0x6C,0x00,0x00,0x00,0x00
-	
-	.byte		0x00,0x00,0xC6,0xC6,0x6C,0x6C,0x38,0x38  @;// -X-
-	.byte		0x6C,0x6C,0xC6,0xC6,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0x66,0x66,0x66,0x66,0x3C,0x18  @;// -Y-
-	.byte		0x18,0x18,0x18,0x3C,0x00,0x00,0x00,0x00
-
-	.byte		0x00,0x00,0xFE,0xC6,0x86,0x0C,0x18,0x30  @;// -Z- 0x5A
-	.byte		0x60,0xC2,0xC6,0xFE,0x00,0x00,0x00,0x00
-	
+#include "ingame_menu_art.inc"
 	.align
-ingameMENU:
-s_reset:
- 	.byte  'R','E','S','E','T',0x0
-s_save:
- 	.byte  'S','A','V','E',0x0
-s_load:
- 	.byte  'L','O','A','D',0x0
-s_cheatON:
- 	.byte  'C','H','E','A','T','O','N',0x0
-s_cheatOFF:
- 	.byte  'C','H','E','A','T','O','F','F',0x0
-	.byte  0xA5  @;end
-	.align	
 S_RTS_FLAG:
  	.byte  'E','Z','-','O','m','e','g','a','R','T','C','F','I','L','E','.'
 	.align	
-s_badRTS:
- 	.byte  'R','T','S','F','I','L','E','D','A','M','A','G','E','D',0x00
 	.align	
 RTS_switch: 
 	.word 0x00000000
@@ -1146,4 +1124,6 @@ CHEAT:
 	.space 0x400
 	.align
 RTS_ReplaceIRQ_end:
+@; tools/build.sh checks that RTS_ReplaceIRQ_start..no_CHEAT_end stays within
+@; the 0x1000 bytes GBApatch.c keeps for it (PATCH_LENGTH).
    .end
