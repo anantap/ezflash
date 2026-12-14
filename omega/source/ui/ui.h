@@ -1,63 +1,59 @@
-// The menu's look: black, white type, the selection in a white pill, button
-// hints in grey pills along the bottom. The kernel's screen functions
-// (ezkernel.c and friends) call these; nothing here touches the cart.
+// The menu's look, after the Ukur light meter: black, off-white type, grey
+// for what is not chosen, one blue accent. Geist 12 for names, small tracked
+// Geist capitals for labels. The kernel's screen functions call these;
+// nothing here touches the cart.
 #ifndef UI_MENU_H
 #define UI_MENU_H
 #include "ui_gfx.h"
 
-// Colours
+// Colours (Ukur's Theme.swift)
 #define UI_BLACK    C(0, 0, 0)
-#define UI_WHITE    C(255, 255, 255)
-#define UI_PILL     C(48, 48, 48)       // grey pills: section, clock, hints
-#define UI_DIM      C(150, 150, 150)
-#define UI_FAINT    C(90, 90, 90)
-#define UI_BAD      C(255, 110, 100)
+#define UI_INK      C(242, 242, 242)
+#define UI_MUTE     C(139, 139, 139)
+#define UI_FAINT    C(58, 58, 58)
+#define UI_HAIR     C(38, 38, 38)
+#define UI_BLUE     C(124, 124, 255)
+// older names the kernel's code still uses
+#define UI_WHITE    UI_INK
+#define UI_DIM      UI_MUTE
+#define UI_BAD      UI_INK                  // Ukur has no red: errors are plain
 
-// Layout (240x160), on an 8 px grid: 8 px margins, 16 px pills.
-#define UI_M        8                   // screen edge to pills, pill edge to text
-#define UI_TOP_Y    8                   // section and clock pills
-#define UI_TOP_H    16
-#define UI_LIST_Y   32
-#define UI_ROW_H    16                  // rows touch: the selection pill is the row
-#define UI_ROWS     6
-#define UI_HINT_Y   136
-#define UI_HINT_H   16
+#define UI_NAME     (&ui_font_body)         // Geist 12
+#define UI_LABEL    (&ui_font_small)        // Geist 8, drawn as tracked capitals
+#define UI_CX       120
+#define UI_M        16                      // side margin
+#define UI_TOP_BASE 20                      // baseline of the top line
 
-enum { UI_PAGE_SD, UI_PAGE_NOR, UI_PAGE_SET, UI_PAGE_HELP };
+// Text by its baseline. align: 0 left, 1 centre, 2 right. Returns the width.
+int  ui_name(int x, int base, const char *s, u16 c, int align);
+int  ui_name_w(const char *s);
+// The same, cut with "..." to at most w pixels.
+int  ui_name_fit(int x, int base, int w, const char *s, u16 c, int align);
+// Small tracked capitals (lower case is raised), as Ukur's labels.
+int  ui_label(int x, int base, const char *s, u16 c, int align);
+int  ui_label_w(const char *s);
 
 void ui_bg(int x, int y, int w, int h);
-// Where to draw text (the top of its line box) so it sits centred in a box
-// y..y+h: mixed case by its full height (ascenders to descenders), capitals
-// only (button labels, the clock) by its capital height.
-int  ui_text_top(const UiFont *f, int y, int h);
-int  ui_caps_top(const UiFont *f, int y, int h);
 
-// The top line: a grey pill with what this is (left, or centred when
-// centre is set), and the clock on the right.
+// The top line: a label at the left (0 for none) and the clock at the right.
 void ui_top(const char *title, int centre);
-void ui_clock(u8 hh, u8 mm, int force);   // redraws and shows the clock if it changed
+void ui_clock(u8 hh, u8 mm, int force);   // redraws the clock if it changed
+extern int ui_clock_on;                   // screens without a clock clear this
 
-// The bottom line: button hints in grey pills. Each side is a list of key,
-// label pairs separated by '|': "B|BACK|A|OPEN". Either may be 0.
-void ui_hints(const char *left, const char *right);
-void ui_toast(const char *msg, u16 color);  // a message pill where the hints go
+// A line of small grey text near the bottom, for errors and notes.
+void ui_toast(const char *msg, u16 color);
 
-// The name as the list shows it: without .gba, .gbc, .gb or .nes.
+// The name as the menu shows it: without .gba, .gbc, .gb or .nes.
 void ui_display_name(const char *filename, char *out, int size);
-
-// One list row (0 .. UI_ROWS-1), drawn and shown. value: dim, at the right
-// (0 for none). scroll: how far a long selected name has scrolled, in pixels.
-void ui_row(int line, const char *name, const char *value, int selected, int scroll);
-void ui_row_clear(int line);
-int  ui_row_fits(const char *name, const char *value);   // the name fits without scrolling
-void ui_list_empty(const char *msg);
 
 // Whole screens
 void ui_message(const char *line1, const char *line2, u16 color);
-// A question: title in the top pill, two lines in the middle, hints such as "B|CANCEL|A|DELETE".
+// A question: the name in the middle, a line under it, keys at the bottom such as "B|CANCEL|A|DELETE".
 void ui_confirm(const char *title, const char *line1, const char *line2, const char *hints);
 void ui_boot(const char *status);
+// Starting a game: its name, a thin bar, and what it starts with (set before).
 void ui_loading(const char *name, const char *status);
-void ui_progress(u32 done, u32 total, const char *label);   // the bar on the loading screen
-void ui_status(const char *msg);                            // the line under it
+extern const char *ui_loading_addons;
+void ui_progress(u32 done, u32 total, const char *label);   // the bar
+void ui_status(const char *msg);                            // the small line under it
 #endif

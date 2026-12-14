@@ -70,6 +70,10 @@ int rtc_read(void)
 // --------------------------------------------------------------------
 int rtc_get(u8 *data)
 {
+#ifdef EZ_SIM
+	sim_getdate(data);
+	return 0;
+#endif
 	int i;
 	*RTC_DATA = 1;
 	*RTC_RW = 7;
@@ -105,6 +109,10 @@ int rtc_gettime(u8 *data)
 // --------------------------------------------------------------------
 void rtc_set(u8 *data) 
 {
+#ifdef EZ_SIM
+	sim_settime(data);
+	return;
+#endif
 	int i; 
 	u8 newdata[7];
 	

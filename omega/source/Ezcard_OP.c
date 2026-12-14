@@ -366,6 +366,10 @@ void IWRAM_CODE Save_NOR_info(u8 * NOR_info_buffer,u32 buffersize)
 // --------------------------------------------------------------------
 void IWRAM_CODE Save_SET_info(u16 * SET_info_buffer,u32 buffersize)
 {
+#ifdef EZ_SIM
+	sim_save_set(SET_info_buffer, buffersize);
+	return;
+#endif
 	Save_info(SET_info_offset, SET_info_buffer,buffersize);
 }
 // --------------------------------------------------------------------
@@ -380,6 +384,9 @@ void IWRAM_CODE Read_NOR_info()
 // --------------------------------------------------------------------
 u16 IWRAM_CODE Read_SET_info(u32 offset)
 {
+#ifdef EZ_SIM
+	return sim_read_set(offset);
+#endif
 	return *((vu16 *)(FlashBase_S71+SET_info_offset+offset*2));
 }
 // --------------------------------------------------------------------

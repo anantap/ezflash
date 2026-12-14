@@ -24,10 +24,24 @@ case "${1:-}" in
 esac
 CART=$1
 
+# EWRAM is 256 KB at 0x02000000 and the linker doesn't stop at its end:
+# anything past it wraps around onto the kernel's own buffers.
+check_ewram() {
+  local end
+  end=$(arm-none-eabi-nm "$1" | awk '$3 == "__end__" { print $1 }')
+  [ $((16#$end)) -le $((0x$2)) ] && return
+  echo "$1: EWRAM ends at 0x$end, past 0x$2" >&2; exit 1
+}
+# The stock DE kernel already ends at 0x02040268: the last 616 bytes of its
+# 24 KB cheat buffer (pCHEAT) wrap onto the start of EWRAM. That is EZ-FLASH's
+# own layout, left as shipped; the check only stops it from growing.
+case "$CART" in omega) EWRAM_END=02040000 ;; de) EWRAM_END=02040268 ;; esac
+
 if [ "${2:-}" = sim ]; then
   [ -f "$ROOT/out/sdcard.bin" ] && [ "$ROOT/out/sdcard.bin" -nt "$ROOT/sim/make-sdcard.py" ] ||
     python3 "$ROOT/sim/make-sdcard.py" "$ROOT/out/sdcard.bin"
   make -s -C "$DIR" BUILD=build-sim SIM=1 TARGET=preview
+  check_ewram "$DIR/preview.elf" $EWRAM_END
   python3 "$ROOT/sim/pack-preview.py" "$DIR/preview.gba" "$IMAGE" \
     "$ROOT/out/sdcard.bin" "$ROOT/out/$CART-preview.gba"
   exit 0
@@ -35,6 +49,7 @@ fi
 [ -z "${2:-}" ] || usage
 
 make -s -C "$DIR" TARGET=$TARGET
+check_ewram "$DIR/$TARGET.elf" $EWRAM_END
 python3 - "$DIR/$TARGET.gba" "$IMAGE" "$ROOT/out/$TARGET.bin" <<'PY'
 import sys
 gba, img, out = sys.argv[1:]

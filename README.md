@@ -8,40 +8,59 @@ There are two carts and two kernels, and a kernel only runs on its own cart:
 
 | Cart | Folder | Kernel it started from | Upgrade file | Look |
 |---|---|---|---|---|
-| **Omega** (original) | `omega/` | k1.10 | `out/ezkernel.bin` | minimal: black, white pills |
+| **Omega** (original) | `omega/` | k1.10 | `out/ezkernel.bin` | slide rule, after Ukur |
 | **Omega DE** (Definitive Edition) | `kernel/` | k1.06 | `out/ezkernelnew.bin` | dark navy, box art cards |
 
 To tell them apart, open Settings: the original Omega shows something like
 `FW:9 K:1.09` at the top and has four tabs (SD, NOR, Settings, Help); the DE
 has an extra LED page.
 
-## Original Omega: the minimal menu
+## Original Omega: the slide rule
 
 | Stock | New |
 |---|---|
-| ![stock](docs/omega/stock.png) | ![new](docs/omega/01-sd.png) |
+| ![stock](docs/omega/stock.png) | ![new](docs/omega/02-games.png) |
 
-| Game menu | Recently played | A folder, long name scrolling |
+| Inside a folder | Recently played | Settings |
 |---|---|---|
-| ![](docs/omega/03-game-menu.png) | ![](docs/omega/05-recent.png) | ![](docs/omega/08-folder-long-name.png) |
+| ![](docs/omega/05-in-homebrew.png) | ![](docs/omega/08-recent.png) | ![](docs/omega/10-settings.png) |
 
-| NOR | Help |
+| Settings, In game | Loading, with add-ons |
 |---|---|
-| ![](docs/omega/09-nor.png) | ![](docs/omega/12-help.png) |
+| ![](docs/omega/11-settings-in-game.png) | ![](docs/omega/13-loading.png) |
 
-- Black screen, big white type in Inter, the selected row in a white pill.
-- What the buttons do, in grey pills along the bottom; the clock top right;
-  the folder you are in top left.
-- An 8 px grid: 8 px margins, 16 px pills, six rows that touch. Text is centred
-  in its pill by its full height, so descenders clear the edge.
-- Game names without `.gba`, `.gbc`, `.gb` or `.nes`.
-- **Recently played** is the first row of the card's top folder (START still opens it too).
-- The game menu, recently played, delete and erase questions, loading and help
-  are full screens in the same style. Long names scroll inside their pill.
-- No box art: the menu doesn't load it, and SELECT no longer switches it on.
-- Settings and Cheats keep their stock layout and pixel font for now, in grey and white.
-- The button hints are in English whatever the language setting; Chinese menu
-  text and Chinese file names still show.
+After the slide rule in [Ukur](https://github.com/anantap/ukur): folders on the
+top scale, that folder's games on the bottom one, a white line where you are,
+and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
+
+| Button | Does |
+|---|---|
+| Up / down | Folders or games |
+| Left / right | Slide; hold to go faster |
+| L / R | Back / on to the next first letter |
+| A | Open the folder, or play with the add-ons switched on in Settings |
+| SELECT + A | Play once without any add-ons |
+| B | Back to the folders, then up a folder |
+| START | Settings: A or START on **Save** keeps changes, B leaves without them |
+| L + START | Delete the game (asks first) |
+| L + A | Multiboot, as in the stock kernel |
+
+- **Recently played** is the first folder; a folder's own games show under its
+  name, its subfolders beside it.
+- Settings is one list, after Ukur's Setup screen: language, clock and date,
+  game clock, the in-game add-ons (reset, save state, sleep, patch engine), the
+  sleep and menu key combinations, the buttons, and the version.
+- The loading screen says which add-ons the game starts with.
+- **Not in this menu:** NOR (writing games to the cart's own memory), the
+  per-game cheat picker, and choosing a save type by hand. The stock code for
+  them is still there; a save type set in a game's `.mde` file still counts.
+- Each frame of sliding is drawn a few rows at a time in the GBA's fast
+  internal RAM and copied to the screen; in the emulator, at a real cart's
+  memory timings, one scale redraws in about 15 ms, under a frame. Presses are
+  caught in the VBlank interrupt, so a slower frame can't drop one.
+
+The earlier MinUI-style look for this cart is in the git history, up to commit
+`c5e03a7`.
 
 ## Omega DE: dark theme with box art
 
@@ -108,11 +127,11 @@ See [sim/README.md](sim/README.md).
   official commit it started from; the git history shows every change since.
 - `omega/source/ui/`, `kernel/source/ui/`: each menu's drawing, text, widgets
   and theme (`ui.h`).
-- `tools/make-fonts.py`: bakes `assets/fonts/Inter.ttf` into each `ui_fonts.c`.
+- `tools/make-fonts.py`: bakes Inter (DE) and Geist (Omega) into each `ui_fonts.c`.
 - `sim/`: the emulator preview and screenshot runner.
 
 ## Licences
 
 The kernels are EZ-FLASH's, Apache License 2.0 (`omega/LICENSE`, `kernel/LICENSE`);
-changes here are under the same licence. Inter is under the SIL Open Font
-License (`assets/fonts/OFL.txt`).
+changes here are under the same licence. Inter and Geist are under the SIL Open
+Font License (`assets/fonts/OFL.txt`, `assets/fonts/geist/OFL.txt`).

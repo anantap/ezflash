@@ -21,6 +21,7 @@
 #include "lang.h"
 #include "GBApatch.h"
 #include "showcht.h"
+#include "browse.h"
 
 #include "images/splash.h"
 #include "images/SD.h"
@@ -108,6 +109,8 @@ void delay(u32 R0)
 //---------------------------------------------------------------------------------
 void wait_btn()
 {
+	scanKeys();                  // libgba keeps presses until read: start from now
+	keysDown(); keysUp();
 	while(1)
 	{
 		scanKeys();
@@ -118,33 +121,6 @@ void wait_btn()
 	}
 	//while(*(vu16*)0x04000130 == 0x3FF );
 	//while(*(vu16*)0x04000130 != 0x3FF );
-}
-//---------------------------------------------------------------------------------
-void Show_help_window()
-{
-	static const char *const keys[] = { "START", "L + A", "L + START" };
-	const char *what[3];
-	what[0] = gl_START_help; what[1] = gl_L_A_help; what[2] = gl_LSTART_help;
-	ui_bg(0, 0, UI_W, UI_H);
-	for (int i = 0; i < 3; i++) {
-		int y = UI_LIST_Y + 8 + i * 24;         // 16 px key caps, 8 px apart
-		int kw = ui_text_width(&ui_font_small, keys[i]) + 2 * UI_M;
-		ui_rrect(UI_M, y, kw, 16, 8, UI_WHITE, 16);
-		ui_text_center(&ui_font_small, UI_M + (kw + 1) / 2, ui_caps_top(&ui_font_small, y, 16), keys[i], UI_BLACK);
-		ui_text(&ui_font_body, 88, ui_text_top(&ui_font_body, y, 16), what[i], UI_WHITE);
-	}
-	ui_present_all();
-	ui_top("Help", 0);
-	ui_hints("L|SETTINGS", 0);
-	while(1)
-	{
-		VBlankIntrWait();
-		scanKeys();
-		u16 keys = keysDown();
-		if (keys & KEY_L) {//return
-			return;
-		}
-	}
 }
 //---------------------------------------------------------------------------------
 void Get_file_size(u32 num,char*str)
@@ -166,198 +142,8 @@ void Get_file_size(u32 num,char*str)
 }
 //---------------------------------------------------------------------------------
 //---------------------------------------------------------------------------------
-// The new menu (ui/): what the pages show, row by row.
+// The new menu: browse.c (the slide rule) and settings.c draw everything.
 static u32 ui_cur_page = 0xFF;
-static TCHAR *ui_path;                  // main()'s currentpath
-static const char *ui_menu_title;
-static u32 recent_all, recent_sel, recent_top;
-
-// The card's top folder starts with a "Recently played" row: an entry in the
-// folder list whose name is this one byte.
-#define RECENT_MARK 1
-static int is_recent_row(u32 n) { return n < folder_total && pFolder[n].filename[0] == RECENT_MARK; }
-
-static int at_root(void) { return !ui_path || strcmp(ui_path, "/") == 0; }
-
-// The name SD list entry n shows: folders first, then files without extension.
-static void sd_name(u32 n, char *out, int size)
-{
-	if (is_recent_row(n)) { strncpy(out, gl_recently_play, size - 1); out[size - 1] = 0; }
-	else if (n < folder_total) { strncpy(out, pFolder[n].filename, size - 1); out[size - 1] = 0; }
-	else ui_display_name(pFilename_buffer[n - folder_total].filename, out, size);
-}
-
-static void sd_row(u32 show_offset, u32 line, u32 file_select, int scroll)
-{
-	u32 n = show_offset + line;
-	if (n >= folder_total + game_total_SD) { ui_row_clear(line); return; }
-	char name[100];
-	sd_name(n, name, sizeof name);
-	ui_row(line, name, 0, line == file_select, scroll);
-}
-
-static void size_text(u32 bytes, char *out)
-{
-	if (bytes >= 1 << 20) sprintf(out, "%lu MB", bytes >> 20);
-	else sprintf(out, "%lu KB", (bytes + 1023) >> 10);
-}
-
-static void nor_row(u32 show_offset, u32 line, u32 file_select)
-{
-	u32 n = show_offset + line;
-	if (n >= game_total_NOR) { ui_row_clear(line); return; }
-	char name[100], sz[16];
-	ui_display_name(pNorFS[n].filename, name, sizeof name);
-	size_text(pNorFS[n].filesize, sz);
-	ui_row(line, name, sz, line == file_select, 0);
-}
-
-// A list page: black, and the top line with where we are.
-void Show_page(u32 page)
-{
-	char t[64];
-	ui_cur_page = page;
-	ui_bg(0, 0, UI_W, UI_H);
-	ui_present_all();
-	if (page == NOR_list) {
-		u32 used = 0;
-		for (u32 i = 0; i < game_total_NOR; i++) used += pNorFS[i].filesize;
-		if (game_total_NOR) sprintf(t, "NOR  %lu MB used", used >> 20);
-		else strcpy(t, "NOR");
-		ui_top(t, 0);
-	} else if (at_root()) ui_top("SD", 0);
-	else {
-		const char *slash = strrchr(ui_path, '/');
-		ui_top(slash ? slash + 1 : ui_path, 0);
-	}
-}
-
-// Full-screen menus: the game's name on top, a plain list.
-static void menu_page(void)
-{
-	char t[100];
-	ui_display_name(ui_menu_title, t, sizeof t);
-	ui_bg(0, 0, UI_W, UI_H);
-	ui_present_all();
-	ui_top(t, 1);
-}
-//---------------------------------------------------------------------------------
-void Show_ICON_filename(u32 show_offset,u32 file_select,u32 haveThumbnail)
-{
-	(void)haveThumbnail;
-	if (!(folder_total + game_total_SD)) { ui_list_empty("Nothing in this folder"); return; }
-	for (u32 line = 0; line < UI_ROWS; line++) sd_row(show_offset, line, file_select, 0);
-}
-//---------------------------------------------------------------------------------
-void Refresh_filename(u32 show_offset,u32 file_select,u32 updown,u32 haveThumbnail)
-{
-	(void)haveThumbnail;
-	if (updown == 2) {        // moved down: the row above and this one
-		if (file_select) sd_row(show_offset, file_select - 1, file_select, 0);
-		sd_row(show_offset, file_select, file_select, 0);
-	} else {                  // moved up: this row and the one below
-		sd_row(show_offset, file_select, file_select, 0);
-		if (file_select + 1 < UI_ROWS) sd_row(show_offset, file_select + 1, file_select, 0);
-	}
-}
-//---------------------------------------------------------------------------------
-void Show_ICON_filename_NOR(u32 show_offset,u32 file_select)
-{
-	if (!game_total_NOR) { ui_list_empty("No games in NOR yet"); return; }
-	for (u32 line = 0; line < UI_ROWS; line++) nor_row(show_offset, line, file_select);
-}
-//---------------------------------------------------------------------------------
-void Refresh_filename_NOR(u32 show_offset,u32 file_select,u32 updown)
-{
-	if (updown == 2) {
-		if (file_select) nor_row(show_offset, file_select - 1, file_select);
-		nor_row(show_offset, file_select, file_select);
-	} else {
-		nor_row(show_offset, file_select, file_select);
-		if (file_select + 1 < UI_ROWS) nor_row(show_offset, file_select + 1, file_select);
-	}
-}
-//---------------------------------------------------------------------------------
-void Show_game_num(u32 count,u32 list)
-{
-	(void)count;
-	if (list == NOR_list) ui_hints("L|SD|R|SETTINGS", game_total_NOR ? "A|OPEN" : 0);
-	else if (at_root()) ui_hints("R|NOR", (folder_total + game_total_SD) ? "A|OPEN" : 0);
-	else ui_hints("R|NOR", (folder_total + game_total_SD) ? "B|BACK|A|OPEN" : "B|BACK");
-}
-//---------------------------------------------------------------------------------
-// Scrolls the selected name through its pill when it doesn't fit: waits a
-// second, moves a pixel each loop, then waits at the start again.
-void Filename_loop(u32 shift,u32 show_offset,u32 file_select,u32 haveThumbnail)
-{
-	static int last;
-	const u32 pause = 30;
-	(void)haveThumbnail;
-	if (shift <= pause) { last = 0; return; }
-	u32 n = show_offset + file_select;
-	if (n >= folder_total + game_total_SD) return;
-	char name[100];
-	sd_name(n, name, sizeof name);
-	if (ui_row_fits(name, 0)) return;
-	int cycle = ui_text_width(&ui_font_bold, name) + 28;
-	int t = (shift - pause) % (cycle + pause);
-	int scroll = t < cycle ? t : 0;
-	if (scroll == last) return;
-	last = scroll;
-	ui_row(file_select, name, 0, 1, scroll);
-}
-//---------------------------------------------------------------------------------
-void Show_MENU_btn()
-{
-	ui_hints(0, "B|BACK|A|OKAY");
-}
-//---------------------------------------------------------------------------------
-void Show_MENU(u32 menu_select,PAGE_NUM page,u32 havecht,u32 Save_num,u32 is_menu)
-{
-	static const char *const save_names[] = { "Auto", "SRAM", "EEPROM 8K", "EEPROM 512", "Flash 64K", "Flash 128K" };
-	u32 linemax;
-	if (page == NOR_list) linemax = 3;
-	else linemax = 5 + (havecht && gl_cheat_on);     // cheats only when they can be opened
-	if (is_menu) linemax = 1;                         // GB and NES games: play only
-	for (u32 line = 0; line < UI_ROWS; line++) {
-		if (line >= linemax) { ui_row_clear(line); continue; }
-		char value[24] = "";
-		const char *label = (page == NOR_list) ? gl_nor_op[line] : gl_rom_menu[line];
-		if (page != NOR_list && line == 4)
-			sprintf(value, "< %s >", save_names[Save_num <= 5 ? Save_num : 0]);
-		if (page != NOR_list && line == 5 && gl_cheat_count)
-			sprintf(value, "%d on", gl_cheat_count);
-		ui_row(line, label, value, line == menu_select, 0);
-	}
-}
-//------------------------------------------------------------------
-// One row of the recently played list: the game's name without its folder.
-static void recent_row(u32 line)
-{
-	u32 n = recent_top + line;
-	if (n >= recent_all) { ui_row_clear(line); return; }
-	char *path = (char *)p_recently_play[n];
-	char *slash = strrchr(path, '/');
-	char name[100];
-	ui_display_name(slash ? slash + 1 : path, name, sizeof name);
-	ui_row(line, name, 0, n == recent_sel, 0);
-}
-
-static void recent_draw(void)
-{
-	ui_bg(0, 0, UI_W, UI_H);
-	ui_present_all();
-	ui_top(gl_recently_play, 1);
-	if (!recent_all) ui_list_empty(gl_no_game_played);
-	else for (u32 line = 0; line < UI_ROWS; line++) recent_row(line);
-	ui_hints(0, recent_all ? "B|BACK|A|PLAY" : "B|BACK");
-}
-
-void Show_game_name(u32 total,u32 Select)
-{
-	(void)total; (void)Select;
-	recent_draw();
-}
 //---------------------------------------------------------------------------------
 u32  get_count(void)
 {
@@ -385,39 +171,6 @@ u32  get_count(void)
 	return count;
 }
 //---------------------------------------------------------------------------------
-u32 show_recently_play(void)
-{
-	u32 return_val = 0xBB;
-	recent_all = get_count();
-	recent_sel = recent_top = 0;
-	recent_draw();
-	setRepeat(15,1);
-	while(1)
-	{
-		VBlankIntrWait();
-		VBlankIntrWait();
-		scanKeys();
-		u16 keysrepeat = keysDownRepeat();
-		u16 keysup = keysUp();
-		u16 keysdown = keysDown();             // A on press: it may still be held from opening the list
-		u32 old = recent_sel, old_top = recent_top;
-		if ((keysrepeat & KEY_DOWN) && recent_sel + 1 < recent_all) recent_sel++;
-		else if ((keysrepeat & KEY_UP) && recent_sel) recent_sel--;
-		else if (keysup & KEY_B) break;
-		else if ((keysdown & KEY_A) && recent_all) { return_val = recent_sel; break; }
-		if (recent_sel < recent_top) recent_top = recent_sel;
-		if (recent_sel >= recent_top + UI_ROWS) recent_top = recent_sel - UI_ROWS + 1;
-		if (recent_top != old_top) for (u32 line = 0; line < UI_ROWS; line++) recent_row(line);
-		else if (recent_sel != old) {
-			recent_row(old - recent_top);
-			recent_row(recent_sel - recent_top);
-		}
-		ShowTime(SD_list, 1);
-	}
-	ui_cur_page = 0xFF;                    // the list page needs drawing again
-	return return_val;
-}
-//------------------------------------------------------------------
 void Make_recently_play_file(TCHAR* path,TCHAR* gamefilename)
 {
 	u32 res;
@@ -993,28 +746,6 @@ u32 Load_Thumbnail(TCHAR *pfilename_pic)
 }
 //---------------------------------------------------------------------------------
 //Delete file
-void SD_list_L_START(u32 show_offset,u32 file_select,u32 folder_total)
-{
-	char name[100];
-	ui_display_name(pFilename_buffer[show_offset+file_select-folder_total].filename, name, sizeof name);
-	ui_confirm(gl_LSTART_help, name, "Delete this file from the SD card?", "B|CANCEL|A|DELETE");
-	while(1){
-		VBlankIntrWait();
-		scanKeys();
-		u16 keysdown  = keysDown();
-		if (keysdown & KEY_A) {
-			TCHAR *pdelfilename;
-			pdelfilename = pFilename_buffer[show_offset+file_select-folder_total].filename;
-			f_unlink(pdelfilename);
-			break;
-		}
-		else if(keysdown & KEY_B){
-			break;
-		}
-	}
-	ui_cur_page = 0xFF;
-}
-//---------------------------------------------------------------------------------
 u32 Check_file_type(TCHAR *pfilename)
 {
 	u32 strlen8 = strlen(pfilename) ;
@@ -1072,15 +803,9 @@ int main(void) {
 	REG_IME = 1;
 
 	u32 res;
-	u32 game_folder_total;
 	u32 file_select;
 	u32 show_offset;
-	u32 updata;
-	u32 continue_MENU;
 	PAGE_NUM page_num=SD_list;
-	u32 page_mode;
-	u32 shift;
-	u32 short_filename=0;
 	
 	u8 error_num;
 
@@ -1118,7 +843,6 @@ int main(void) {
 
 	f_chdir("/");
 		TCHAR currentpath[MAX_path_len];
-	ui_path = currentpath;
 	memset(currentpath,00,MAX_path_len);
 	memset(currentpath_temp,0x00,MAX_path_len);
 	folder_select = 1;
@@ -1136,545 +860,76 @@ int main(void) {
 		Save_NOR_info(pNorFS,sizeof(FM_NOR_FS)*MAX_NOR);
 	}
 
+	u32 key_L = 0;
+	u32 play_re = 0xBB;
 refind_file:
-	
-
-	if(page_num== SD_list)
-	{
-		folder_total = 0;
-		game_total_SD = 0; 
-
-		res = f_opendir(&dir,currentpath);
-		if (res == FR_OK)
-		{
-			while(1)
-			{
-				res = f_readdir(&dir, &fileinfo);                   //read next
-				//DEBUG_printf("=%x %s %x %x",res, fileinfo.fname,fileinfo.fname[0],fileinfo.fattrib);
-				//wait_btn();								
-				if (res != FR_OK || fileinfo.fname[0] == 0) break;
-
-				if(	(fileinfo.fattrib == AM_DIR) || (fileinfo.fattrib == 0x30))//DIR and exFAT dir
-				{
-					memcpy(pFolder[folder_total].filename,fileinfo.fname,100);
-					pFolder[folder_total++].filename[99] = 0;
-					if ( folder_total > MAX_folder )//cut
-	      		break;
-				}
-				else if(	fileinfo.fattrib == AM_ARC)
-				{
-					memcpy(pFilename_buffer[game_total_SD].filename,fileinfo.fname,100);
-					pFilename_buffer[game_total_SD].filename[99] = 0;
-					pFilename_buffer[game_total_SD++].filesize = fileinfo.fsize;
-	    		if ( game_total_SD > MAX_files )//cut
-	      		break;
-				}
-			}
-		}
-		f_closedir(&dir);
-		
-		game_folder_total = folder_total + game_total_SD;
-		
-				Sort_folder(folder_total);//folder
-		Sort_file(game_total_SD);//file
-
-		// "Recently played" is the first row of the card's top folder
-		if(strcmp(currentpath,"/")==0 && folder_total < MAX_folder)
-		{
-			memmove(&pFolder[1], &pFolder[0], folder_total*sizeof(FM_Folder_FS));
-			pFolder[0].filename[0] = RECENT_MARK;
-			pFolder[0].filename[1] = 0;
-			folder_total++;
-			game_folder_total++;
-		}
-  }
-  else
-  {
-  	Read_NOR_info();
- 		gl_norOffset = 0x000000;
-		game_total_NOR = GetFileListFromNor();
-  }
-  
-  if(folder_select){
-		file_select = p_folder_select_file_select[folder_select];
-		show_offset = p_folder_select_show_offset[folder_select];
-  }
-  else{	
-		file_select = 0;
-		show_offset = 0;
-	}
-	continue_MENU = 0;
-	
-	u32 haveThumbnail;
-	u32 is_GBA_old=0;
-	u32 is_GBA;
-	
-	u32 play_re;
-	play_re = 0xBB;
-//NOR_list:
-//SD_list:
+	browse_reload();                 // read the card again
+	while (1) {                       // each pass: choose a game, start it
 re_showfile:
-	
-	shift =0;
-	page_mode=0;
-  updata=1;
-  u32 key_L=0;
-	setRepeat(5,1);
-	
-		if(page_num==SD_list)
-	{
-		Show_page(SD_list);
+	page_num = SD_list;
+	file_select = 0;
+	show_offset = 0;
+	play_re = 0xBB;
+	ui_loading_addons = 0;
+
+	BrowsePick pick;
+	browse(currentpath, &pick);       // the slide rule, until a game is chosen
+	key_L = pick.keyL;
+
+	TCHAR *pfilename;
+	if (!pick.recent) {
+		f_chdir(currentpath);
+		pfilename = pFilename_buffer[pick.index].filename;
 	}
-	while(1)
+	else {
+		play_re = pick.index;
+		u8 *p=strrchr(p_recently_play[play_re], '/');
+		strncpy(currentpath_temp, currentpath, 256);//old
+		memset(currentpath,00,256);
+		strncpy(currentpath, p_recently_play[play_re], p-p_recently_play[play_re]);
+		if(currentpath[0]==0){
+			currentpath[0] = '/';
+		}
+		memset(current_filename,00,200);
+		strncpy(current_filename, p+1, 100);//remove directory path
+		pfilename = current_filename;
+	}
+
+	u8 Save_num=0;//save type: auto, unless the game has a .mde file
+	u8 old_Save_num=0;
+	u32 havecht = 0;
+	u32 MENU_line;
+	u32 is_EMU=Check_file_type(pfilename);
+	if(is_EMU == 0xff)
 	{
-		while(1)//2
-		{
-			VBlankIntrWait();
-			VBlankIntrWait();			
-			if((shift==0) || (gl_show_Thumbnail==0)){
-				short_filename = 0;				
-			}
-			if(shift==0){
-				dwName =0;
-			}			
-			shift++;
-			
-			haveThumbnail = 0;
-			is_GBA = 0;
-			
-			// (box art removed)
-	    if(updata==1){//reshow all
-	    	if(page_num==SD_list)
-	    	{
-	    			    		if(ui_cur_page != SD_list) Show_page(SD_list);
-	    		Show_ICON_filename(show_offset,file_select,0);
-	    		    		
-	    	}
-	    	else if(page_num==SET_win)//set windows
-	    	{
-					DrawPic((u16*)gImage_SET, 0, 0, 240, 160, 0, 0, 1);
-					res =Setting_window();
-										if(res==0){
-						Show_page(NOR_list);
-						page_num = NOR_list;//NOR
-					}
-					else{
-						DrawPic((u16*)gImage_HELP, 0, 0, 240, 160, 0, 0, 1);
-						page_num = HELP;//HELP
-					}
-					goto re_showfile;
-	    	}
-	    	else if(page_num==HELP)//HELP windows
-	    	{
-					DrawPic((u16*)gImage_HELP, 0, 0, 240, 160, 0, 0, 1);
-					Show_help_window();
-					DrawPic((u16*)gImage_SET, 0, 0, 240, 160, 0, 0, 1);
-					page_num = SET_win;//	
-					goto re_showfile;
-	    	}
-	    	else
-	    	{    		
-	      		      	if(ui_cur_page != NOR_list) Show_page(NOR_list);
-	    		//ClearWithBG((u16*)gImage_NOR,0, 0, 90, 20, 1);  //  		
-	    		//ClearWithBG((u16*)gImage_NOR,185+6, 3, 6*7, 16, 1);
-	    		//ClearWithBG((u16*)gImage_NOR,0, 20, 240, 160-20, 1);
-					Show_ICON_filename_NOR(show_offset,file_select);			    		
-	    	}
-	    	Show_game_num(file_select+show_offset+1,page_num);
-	  	}
-	  	else if(updata >1){
-	    	if(page_num==NOR_list)
-	    	{
-										Refresh_filename_NOR(show_offset,file_select,updata);
-	    	}
-	    	else
-	    	{
-	    			    		Refresh_filename(show_offset,file_select,updata,0);
-	    	}
-	    	Show_game_num(file_select+show_offset+1,page_num );
-	  	}
-	  	
-	  	// (box art removed)
-			if(continue_MENU) break;
-			if(page_num==SD_list){
-				if(game_folder_total)
-					Filename_loop(shift,show_offset,file_select,short_filename);
-			}
-				
-	    updata=0;
-			scanKeys();
-			u16 keysdown  = keysDown();
-			u16 keys_released = keysUp();
-			u16 keysrepeat = keysDownRepeat();
+		goto re_showfile;
+	}
+	else if(is_EMU)
+	{
+		Save_num = 0xF;
+	}
+	else{
+		res=f_chdir(currentpath);
+		old_Save_num = Check_mde_file(pfilename);
+		Save_num	= old_Save_num;
+	}
+	(void)havecht;
 
-			u32 list_game_total;
-			if(page_num==NOR_list)
-			{
-				list_game_total = game_total_NOR;
-			}
-			else
-			{
-				list_game_total = game_folder_total;
-			}
-
-			if (keysrepeat  & KEY_DOWN) {
-				if (file_select + show_offset+1 < (list_game_total )) {
-	        	        if ( file_select > UI_ROWS-2 ){
-	          if ( file_select == UI_ROWS-1 ) {
-	            show_offset++;
-	            updata=1;
-	          }
-	        }else{
-	          file_select++;
-	          updata=2;
-	        }
-					shift = 0;
-				}
-			}
-			else if(keysrepeat & KEY_UP)
-			{
-				if (file_select ) {
-					file_select--;
-					updata=3;
-				}else{
-					if (show_offset){
-						show_offset--;
-						updata=1;
-					}
-				}
-				shift = 0;
-			}
-			else if(keysrepeat & KEY_LEFT)
-			{
-		    if ( show_offset )
-		    {
-		      		      if ( show_offset > UI_ROWS-1 )
-		        show_offset -= UI_ROWS;
-		      else
-		        show_offset = 0;
-
-		      updata=1;
-		    }
-		    else{
-		    	if(file_select){
-		    		file_select=0;
-		    		updata=1;
-		   	 	}
-		    }
-		    shift = 0;
-			}
-			else if(keysrepeat & KEY_RIGHT)
-			{
-	      	      if ( show_offset + UI_ROWS < list_game_total )
-	      {
-	        if ( show_offset + 2*UI_ROWS <= list_game_total )
-	          show_offset += UI_ROWS;
-	        else
-	          show_offset = list_game_total - UI_ROWS;
-
-					updata=1;
-	      }
-	      shift = 0;
-			}
-			else if(keysdown & KEY_L)
-			{
-				key_L = 1;
-				if(page_num)
-				{
-	      	file_select = 0;
-	      	show_offset = 0;
-	      		      	updata=1;
-	      	Show_page(SD_list);
-	      	folder_select=1;
-	    	}
-				page_num = SD_list;	
-				shift = 0;			
-			}
-			else if(keys_released & KEY_L)
-			{
-				key_L = 0;
-			}
-			else if(keysdown & KEY_R)
-			{			
-	      if(page_num==HELP)continue;
-				page_num ++;
-								if(page_num==NOR_list)Show_page(NOR_list);
-				updata=1;
-				folder_select=0;
-				shift = 0;
-				goto refind_file;
-			}   
-			else if(keysdown & KEY_B)//return
-			{
-				if(page_num == SD_list)
-				{
-	   			//res = f_getcwd(currentpath, sizeof currentpath / sizeof *currentpath);
-	   			if(strcmp(currentpath,"/") !=0 ){		
-		    		dmaCopy(currentpath, currentpath_temp, MAX_path_len);
-		    		TCHAR *p=strrchr(currentpath_temp, '/');
-		    		memset(currentpath,0x00,MAX_path_len);
-		    		strncpy(currentpath, currentpath_temp, p-currentpath_temp);
-		    		if(currentpath[0]==0) currentpath[0]='/';
-		    		
-						res=f_chdir(currentpath);
-						if(res != FR_OK){
-							error_num = 10;
-							Show_error_num(error_num);
-							goto re_showfile;
-						}						
-						
-						p_folder_select_show_offset[folder_select] = 0;//clean
-						p_folder_select_file_select[folder_select] = 0;//clean
-						if(folder_select){
-							folder_select--;
-						}												
-				    goto refind_file;
-			    }
-		  	}
-			}
-			// (box art removed)	
-			else if(keysdown & KEY_A)
-			{
-				if(page_num==SD_list){
-					//res = f_getcwd(currentpath, sizeof currentpath / sizeof *currentpath);		
-		      		      if( show_offset+file_select <  folder_total)
-		      {
-		      	if(is_recent_row(show_offset+file_select)) {
-						play_re=show_recently_play();
-						if(play_re==0xBB){
-							goto refind_file;//KEY B
-						}
-						page_mode = 0x1;
-						break;
-					}	   				
-	   				if(strcmp(currentpath,"/") !=0){	
-	   					sprintf(currentpath,"%s%s",currentpath,"/");
-						}
-		      	sprintf(currentpath,"%s%s",currentpath,pFolder[show_offset+file_select].filename);
-		      	
-						res=f_chdir(currentpath);
-						if(res != FR_OK){
-							error_num = 0;
-							Show_error_num(error_num);
-							goto re_showfile;
-						}	
-											
-						p_folder_select_show_offset[folder_select] = show_offset;
-						p_folder_select_file_select[folder_select] = file_select;
-						folder_select++;
-
-			      goto refind_file;
-			    }
-		      else{   //SD_list file
-						break;
-					}
-				}
-				else{   //NOR gba file
-					if(game_total_NOR){
-						break;
-					}
-				} 
-					
-			}		
-			else if(keysdown & (KEY_START)  ) 
-			{
-				if(page_num==SD_list){//only work on sd list								
-					if(key_L)
-					{
-						if(show_offset+file_select >= folder_total){
-							SD_list_L_START(show_offset,file_select,folder_total);
-							goto refind_file;	
-						}				
-					}
-					else{//only START //Recently played							
-						play_re=show_recently_play();
-						if(play_re==0xBB){
-							goto refind_file;//KEY B
-						}
-						else{
-							page_mode = 0x1;
-							break;
-						}
-					}
-				}
-			}
-				
-			ShowTime(page_num,page_mode);
-
-		}	//2
-
-		continue_MENU = 0;
-		//press A, show boot MENU;
-		TCHAR *pfilename;
-		
-		if(play_re==0xBB){
-			if(page_num==SD_list){
-				pfilename = pFilename_buffer[show_offset+file_select-folder_total].filename;
-			}
-			else{
-				pfilename = pNorFS[show_offset+file_select].filename;
-			}
-		}
-		else{		
-			u8 *p=strrchr(p_recently_play[play_re], '/');
-			strncpy(currentpath_temp, currentpath, 256);//old
-			memset(currentpath,00,256);
-			strncpy(currentpath, p_recently_play[play_re], p-p_recently_play[play_re]);
-			if(currentpath[0]==0){
-				currentpath[0] = '/';
-			}			
-			memset(current_filename,00,200);
-			strncpy(current_filename, p+1, 100);//remove directory path	
-			pfilename = current_filename;						
-		}		
-
-		u8 Save_num=0;//save tpye: auto
-		u8 old_Save_num=0;		
-		u32 havecht;	
-		u32 MENU_line=0   ;
-		u32 re_menu=1;
-		u32 MENU_max;		
-		u32 is_EMU=Check_file_type(pfilename);
-		if(is_EMU == 0xff) 
-		{
-			goto re_showfile;
-		}							
-		else if(is_EMU)
-		{
-			havecht = 0;
-			Save_num = 0xF;
-			MENU_max = 0;
-		}
-		else{
-			res=f_chdir(currentpath);//can open  re list game
-			havecht = Check_cheat_file(pfilename);	
-			old_Save_num = Check_mde_file(pfilename);	
-			Save_num	= old_Save_num;
-			MENU_max=(page_num==NOR_list)?2:(4+ ((gl_cheat_on==1)? ((havecht>0)?1:0):0) );
-		}
-		
-				re_show_menu:
-		ui_menu_title = pfilename;
-		menu_page();
-		Show_MENU_btn();			
-		while(1)//3
-		{
-			if(re_menu)
-			{				
-				Show_MENU(MENU_line,page_num, ((havecht>0)?1:0),Save_num,is_EMU);								
-			}
-			VBlankIntrWait();
-			
-	    re_menu=0;
-			scanKeys();
-			u16 keysdown  = keysDown();
-			u16 keysup  = keysUp();
-			u16 keys_released = keysUp();
-
-			if (keysdown & KEY_DOWN) {
-				if (MENU_line < MENU_max) {
-	       	MENU_line++;
-	        re_menu=1;
-				}
-				else if(MENU_line == MENU_max){
-	        MENU_line=0;
-	        re_menu=1;	
-				}
-			}
-			else if(keysdown & KEY_UP)
-			{
-				if (MENU_line ) {
-					MENU_line--;
-					re_menu=1;
-				}
-				else if(MENU_line == 0){
-					MENU_line=MENU_max;
-					re_menu=1;
-				}
-			}
-			else if(keysup & KEY_B)
-			{
-								gl_cheat_count = 0;
-				ui_cur_page = 0xFF;
-				if(play_re!=0xBB){
-					strncpy(currentpath, currentpath_temp, 256);//
-				}
-				f_chdir(currentpath);//return to old folder
-				goto re_showfile;
-			}
-			else if(keysdown & KEY_LEFT)
-			{
-				if(MENU_line==4){//save type
-					if(Save_num){
-						Save_num--;
-						re_menu=1;
-						
-					}
-				}
-			}
-			else if(keysdown & KEY_RIGHT)
-			{
-				if(MENU_line==4){//save type
-					if(Save_num<5){
-						Save_num++;	
-						re_menu=1;
-						
-					}
-				}
-			}	
-			else if(keysdown & KEY_L)
-			{
-				key_L = 1;		
-			}
-			else if(keys_released & KEY_L)
-			{
-				key_L = 0;
-			}
-			else if(keysdown & KEY_A)
-			{
-				if(page_num==NOR_list){
-	      	if(MENU_line==0){//boot to NOR.page
-						break;
-					}
-					else if(MENU_line==1){
-						//delete lastest geme
-						if(show_offset+file_select+1 == game_total_NOR){
-							Block_Erase(gl_norOffset-pNorFS[show_offset+file_select].filesize);
-						}
-						else{
-														ui_toast(gl_lastest_game, UI_BAD);	
-							wait_btn();
-						}
-						page_num = NOR_list;
-						goto refind_file;
-					}
-					else{ //MENU_line==2
-						//format all
-						FormatNor();
-						page_num = NOR_list;
-						goto refind_file;				
-					}
-				}
-				else{//page_num==SD_list
-					if(MENU_line==5){
-						//open cht file
-						Open_cht_file(pfilename,havecht);	
-						re_menu=1;
-						MENU_line=1;
-						goto re_show_menu;	
-					}
-					else if(MENU_line==4){
-						// do nothing
-					}
-					else{ //boot
-						break;
-					}
-				}
-			}
-			ShowTime(page_num,page_mode);
-		}	//3
-
-				ui_loading(pfilename, gl_Loading);
+	// A starts with the add-ons switched on in Settings (MENU_line 1, the stock
+	// "boot with add-on"); with none on, or with SELECT + A, it starts clean (0).
+	CheckSwitch();
+	static char addons[64];
+	addons[0] = 0;
+	if (!is_EMU && !pick.clean) {
+		if (gl_reset_on == 1) strcat(addons, "Reset  ");
+		if (gl_rts_on == 1) strcat(addons, "Save state  ");
+		if (gl_sleep_on == 1) strcat(addons, "Sleep  ");
+	}
+	MENU_line = addons[0] ? 1 : 0;
+	if (addons[0]) addons[strlen(addons) - 2] = 0;
+	else strcpy(addons, pick.clean ? "No add-ons, this time" : "No add-ons");
+	ui_loading_addons = addons;
+	ui_loading(pfilename, gl_Loading);
 		ui_cur_page = 0xFF;
 
 		u32 gamefilesize=0;

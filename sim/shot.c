@@ -2,6 +2,7 @@
 // screenshots. Linux, needs libmgba-dev.
 //   shot ROM SCRIPT OUTDIR
 // Script lines:  wait FRAMES | press KEY [FRAMES] | hold KEY | release | shot NAME
+//                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
 // Keys: A B SELECT START RIGHT LEFT UP DOWN R L (hold combines: hold L+START)
 #include <mgba/core/core.h>
 #include <mgba/core/config.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <mgba/internal/arm/arm.h>
 
 static const char *names[] = {"A","B","SELECT","START","RIGHT","LEFT","UP","DOWN","R","L"};
 static int keymask(const char *s) {
@@ -47,6 +49,16 @@ int main(int argc, char **argv) {
 			for (int i = 0; i < (n ? n : 4); i++) core->runFrame(core);
 			core->setKeys(core, held);
 			for (int i = 0; i < 8; i++) core->runFrame(core);
+		}
+		else if (!strcmp(cmd, "profile")) {
+			// profile KEY STEPS: hold KEY, step STEPS instructions, write each PC to OUTDIR/profile.txt
+			core->setKeys(core, held | keymask(arg));
+			struct ARMCore *cpu = core->cpu;
+			char path[512]; snprintf(path, sizeof path, "%s/profile.bin", argv[3]);
+			FILE *f = fopen(path, "wb");
+			for (int i = 0; i < n; i++) { uint32_t pc = cpu->gprs[ARM_PC]; fwrite(&pc, 4, 1, f); core->step(core); }
+			fclose(f);
+			core->setKeys(core, held);
 		}
 		else if (!strcmp(cmd, "hold")) { held = keymask(arg); core->setKeys(core, held); }
 		else if (!strcmp(cmd, "release")) { held = 0; core->setKeys(core, 0); }

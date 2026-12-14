@@ -31,12 +31,14 @@ GAMES = [
     ("Homebrew", "Starfield Shooter.gba",    "STARFIELD",    "BSSE", 2, None),
     ("Homebrew", "Starfield Shooter Deluxe Edition with Extra Levels (Rev 2).gba", "STARFIELDDX", "BSDE", 2, None),
     ("Homebrew", "Tiny Tower Builder.gba",   "TINYTOWER",    "BTTE", 1, None),
+    ("Homebrew/Jam entries", "Moss Golem.gba",    "MOSSGOLEM",  "BMGE", 1, None),
+    ("Homebrew/Jam entries", "Paper Comet.gba",   "PAPERCOMET", "BPCE", 1, None),
     ("GB", "Pocket Farm.gbc",              None, None, 1, None),
     ("GB", "Retro Runner.gb",              None, None, 1, None),
     ("NES", "Cloud Hopper.nes",            None, None, 1, None),
     ("NES", "Dungeon Bell.nes",            None, None, 1, None),
 ]
-FOLDERS = ["Favorites", "Homebrew", "GB", "NES", "SAVER", "IMGS"]
+FOLDERS = ["Favorites", "Homebrew", "Homebrew/Jam entries", "GB", "NES", "SAVER", "IMGS"]
 RECENT = ["/Kitsune Moon Quest.gba", "/Astro Courier.gba", "/Harbor Town Story.gba",
           "/Homebrew/Starfield Shooter.gba", "/Beetle Kart Advance.gba"]
 

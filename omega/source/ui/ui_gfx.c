@@ -8,13 +8,16 @@ extern const unsigned char acHZK12[];     // the kernel's GB2312 12x12 font (dra
 
 // The kernel's own off-screen buffer. Load and save routines reuse it as a
 // file buffer, so the menu always redraws in full after any of them.
-u16 *const ui_buf = (u16 *)pReadCache;
+u16 *ui_buf = (u16 *)pReadCache;
+
+// Rows that drawing may touch. A strip narrows them to the rows it holds.
+int ui_y0 = 0, ui_y1 = UI_H;
 
 #define FAST IWRAM_CODE ARM_CODE
 
 // Blends two 15-bit colours, t from 0 (a) to 16 (b). Channels are spread out
 // in a 32-bit word so all three are mixed with two multiplies.
-FAST u16 ui_mix(u16 a, u16 b, int t)
+static inline __attribute__((always_inline)) u16 mix(u16 a, u16 b, int t)
 {
 	u32 xa = (a | (a << 16)) & 0x03E07C1F;
 	u32 xb = (b | (b << 16)) & 0x03E07C1F;
@@ -22,12 +25,14 @@ FAST u16 ui_mix(u16 a, u16 b, int t)
 	return (u16)(x | (x >> 16));
 }
 
+FAST u16 ui_mix(u16 a, u16 b, int t) { return mix(a, b, t); }
+
 static int clipr(int *x, int *y, int *w, int *h)
 {
 	if (*x < 0) { *w += *x; *x = 0; }
-	if (*y < 0) { *h += *y; *y = 0; }
+	if (*y < ui_y0) { *h -= ui_y0 - *y; *y = ui_y0; }
 	if (*x + *w > UI_W) *w = UI_W - *x;
-	if (*y + *h > UI_H) *h = UI_H - *y;
+	if (*y + *h > ui_y1) *h = ui_y1 - *y;
 	return *w > 0 && *h > 0;
 }
 
@@ -50,7 +55,7 @@ FAST void ui_shade(int x, int y, int w, int h, u16 c, int a)
 	if (!clipr(&x, &y, &w, &h)) return;
 	for (int j = y; j < y + h; j++) {
 		u16 *p = ui_buf + j * UI_W + x;
-		for (int i = 0; i < w; i++) p[i] = ui_mix(p[i], c, a);
+		for (int i = 0; i < w; i++) p[i] = mix(p[i], c, a);
 	}
 }
 
@@ -98,7 +103,7 @@ void ui_rrect(int x, int y, int w, int h, int r, u16 c, int a)
 		while (inset < r && corner_cover(inset, j, r) == 0) inset++;
 		for (int side = 0; side < 2; side++) {
 			int yy = side ? y + h - 1 - j : y + j;
-			if (yy < 0 || yy >= UI_H) continue;
+			if (yy < ui_y0 || yy >= ui_y1) continue;
 			for (int i = inset; i < r; i++) {
 				int cov = corner_cover(i, j, r) * a / 16;
 				int xl = x + i, xr = x + w - 1 - i;
@@ -114,7 +119,7 @@ void ui_blit(const u16 *src, int x, int y, int w, int h)
 {
 	for (int j = 0; j < h; j++) {
 		int yy = y + j;
-		if (yy < 0 || yy >= UI_H) continue;
+		if (yy < ui_y0 || yy >= ui_y1) continue;
 		for (int i = 0; i < w; i++) {
 			int xx = x + i;
 			if (xx >= 0 && xx < UI_W) ui_buf[yy * UI_W + xx] = src[j * w + i] & 0x7FFF;
@@ -129,30 +134,33 @@ void ui_icon(const char *const *rows, int x, int y, u16 c)
 			char ch = rows[j][i];
 			int a = ch == '#' ? 16 : (ch >= '1' && ch <= '9') ? (ch - '0') * 16 / 10 : 0;
 			int xx = x + i, yy = y + j;
-			if (a && xx >= 0 && xx < UI_W && yy >= 0 && yy < UI_H)
+			if (a && xx >= 0 && xx < UI_W && yy >= ui_y0 && yy < ui_y1)
 				ui_buf[yy * UI_W + xx] = ui_mix(ui_buf[yy * UI_W + xx], c, a);
 		}
 }
 
 // ---- text --------------------------------------------------------------
 
-static FAST void glyph(const UiFont *f, const UiGlyph *g, int x, int y, u16 c, int cx0, int cx1)
+static FAST __attribute__((noinline)) void glyph(const UiFont *f, const UiGlyph *g, int x, int y, u16 c, int cx0, int cx1)
 {
 	const u8 *b = f->bits + g->off;
 	int stride = (g->w + 1) >> 1;
 	int gx = x + g->x, gy = y + g->y;
-	for (int j = 0; j < g->h; j++) {
-		int yy = gy + j;
-		if (yy < 0 || yy >= UI_H) continue;
-		u16 *row = ui_buf + yy * UI_W;
+	int i0 = cx0 - gx, i1 = cx1 - gx, j0 = ui_y0 - gy, j1 = ui_y1 - gy;
+	if (i0 < 0) i0 = 0;
+	if (i1 > g->w) i1 = g->w;
+	if (j0 < 0) j0 = 0;
+	if (j1 > g->h) j1 = g->h;
+	for (int j = j0; j < j1; j++) {
+		u16 *row = ui_buf + (gy + j) * UI_W + gx;
 		const u8 *br = b + j * stride;
-		for (int i = 0; i < g->w; i++) {
-			int xx = gx + i;
-			if (xx < cx0 || xx >= cx1) continue;
-			int a = (br[i >> 1] >> ((i & 1) << 2)) & 15;
+		for (int i = i0; i < i1; i++) {
+			u32 byte = br[i >> 1];
+			if (!byte) { i |= 1; continue; }        // both pixels of this byte clear
+			int a = (byte >> ((i & 1) << 2)) & 15;
 			if (!a) continue;
 			a += a >> 3;                           // 0..15 → 0..16
-			row[xx] = a == 16 ? c : ui_mix(row[xx], c, a);
+			row[i] = a == 16 ? c : mix(row[i], c, a);
 		}
 	}
 }
@@ -165,7 +173,7 @@ static void hz(const unsigned char *s, int x, int y, u16 c, int cx0, int cx1)
 	                      : (9 * 94 + (s[0] - 0xB0) * 94 + (s[1] - 0xA1)) * 24;
 	for (int j = 0; j < 12; j++) {
 		int yy = y + j;
-		if (yy < 0 || yy >= UI_H) continue;
+		if (yy < ui_y0 || yy >= ui_y1) continue;
 		u16 bits = acHZK12[loc + j * 2] << 8 | acHZK12[loc + j * 2 + 1];
 		for (int i = 0; i < 12; i++)
 			if (bits & (0x8000 >> i)) {
@@ -260,7 +268,11 @@ int ui_hold;
 
 void ui_present(int x, int y, int w, int h)
 {
-	if (ui_hold || !clipr(&x, &y, &w, &h)) return;
+	if (x < 0) { w += x; x = 0; }
+	if (y < 0) { h += y; y = 0; }
+	if (x + w > UI_W) w = UI_W - x;
+	if (y + h > UI_H) h = UI_H - y;
+	if (ui_hold || w <= 0 || h <= 0) return;
 	u16 *vram = (u16 *)0x06000000;
 	if (x == 0 && w == UI_W) {
 		dmaCopy(ui_buf + y * UI_W, vram + y * UI_W, h * UI_W * 2);
@@ -268,6 +280,29 @@ void ui_present(int x, int y, int w, int h)
 	}
 	for (int j = y; j < y + h; j++)
 		dmaCopy(ui_buf + j * UI_W + x, vram + j * UI_W + x, w * 2);
+}
+
+// The strip lives in IWRAM: drawing there is several times quicker than in
+// the EWRAM buffer, so screens that redraw every frame draw in strips.
+static u16 strip[UI_W * UI_STRIP_H] __attribute__((aligned(4)));
+static int strip_y;
+
+void ui_strip_begin(int y, int h)
+{
+	if (h > UI_STRIP_H) h = UI_STRIP_H;
+	strip_y = y;
+	ui_buf = strip - y * UI_W;
+	ui_y0 = y; ui_y1 = y + h;
+	static u32 zero;                    // in RAM: DMA can't hold a fixed address in cart ROM
+	DMA3COPY(&zero, strip, DMA_SRC_FIXED | DMA32 | (h * UI_W / 2));
+}
+
+void ui_strip_end(void)
+{
+	int h = ui_y1 - ui_y0;
+	if (!ui_hold) dmaCopy(strip, (u16 *)0x06000000 + strip_y * UI_W, h * UI_W * 2);
+	ui_buf = (u16 *)pReadCache;
+	ui_y0 = 0; ui_y1 = UI_H;
 }
 
 void ui_present_all(void)

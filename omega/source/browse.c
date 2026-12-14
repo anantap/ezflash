@@ -1,0 +1,429 @@
+// The slide-rule browser (see the prototype in the README). Two scales: the
+// folders of the current folder on top (with "Recently played" first on the
+// card's top level, and the folder itself when it holds games), the games of
+// the folder on the line below. Up/down picks the scale, left/right slides it,
+// L/R jump by first letter, A opens or plays, B goes back, START opens
+// Settings, SELECT + A plays without add-ons, L + A multiboot, L + START deletes.
+#include <gba_base.h>
+#include <gba_input.h>
+#include <gba_systemcalls.h>
+#include <gba_interrupt.h>
+#include <stdio.h>
+#include <string.h>
+#include "ff.h"
+#include "ezkernel.h"
+#include "lang.h"
+#include "browse.h"
+#include "settings.h"
+#include "ui/rule.h"
+
+extern FM_FILE_FS pFilename_buffer[MAX_files];
+extern FM_Folder_FS pFolder[MAX_folder];
+extern u8 p_recently_play[10][512];
+extern u32 folder_total;
+extern FIL gfile;
+extern DIR dir;
+extern FILINFO fileinfo;
+u32 get_count(void);
+void Sort_folder();
+void Sort_file();
+u32 Check_file_type(TCHAR *pfilename);
+
+// layout (as the prototype)
+#define DIR_BASE    56
+#define DIR_TICKS   76     // folder ticks stand above this, under the folder names
+#define GAME_BASE   112
+#define GAME_TICKS  84     // game ticks hang below this, over the game names
+#define LINE_Y      64
+#define LINE_H      32
+#define DOT_ABOVE   37     // 8 px over the folder names
+#define DOT_BELOW   125    // 8 px under the game names
+#define BAND_Y      32     // what is drawn each frame: under the top line ...
+#define BAND_H      96     // ... to just under the lower dot
+#define BAND_MID    80     // folders above, games below: each half redraws on its own
+#define FADE_Y      40
+#define FADE_H      80
+
+enum { T_RECENT, T_SELF, T_DIR };
+
+static TCHAR br_path[MAX_path_len] = "/";
+static int has_recent, has_self, loaded;
+static int dir_sel, game_sel, row;             // row 0: folders, 1: games
+static s32 dir_pos, game_pos;
+static int dot = 0;                            // 0 above (folders) .. 16 below (games)
+static int g_for = -1, g_count, g_has_dirs, g_wait;
+static u16 last_game[MAX_folder + 2];
+
+static int top_count(void) { return has_recent + has_self + (int)folder_total; }
+static int top_kind(int i, int *j)
+{
+	if (i < has_recent) return T_RECENT;
+	i -= has_recent;
+	if (i < has_self) return T_SELF;
+	*j = i - has_self;
+	return T_DIR;
+}
+static const char *base_name(const char *path)
+{
+	const char *s = strrchr(path, '/');
+	return s ? s + 1 : path;
+}
+static int at_root(void) { return strcmp(br_path, "/") == 0; }
+
+static const char *top_name(int i, char *buf, int size)
+{
+	int j = 0;
+	switch (top_kind(i, &j)) {
+	case T_RECENT: return gl_recently_play;
+	case T_SELF:   return at_root() ? "SD" : base_name(br_path);
+	default:       strncpy(buf, (char *)pFolder[j].filename, size - 1); buf[size - 1] = 0; return buf;
+	}
+}
+static int recent_mode(void) { int j; return g_for >= 0 && top_kind(g_for, &j) == T_RECENT; }
+static const char *game_name(int i, char *buf, int size)
+{
+	if (recent_mode()) ui_display_name(base_name((char *)p_recently_play[i]), buf, size);
+	else ui_display_name((char *)pFilename_buffer[i].filename, buf, size);
+	return buf;
+}
+
+static void join(TCHAR *out, const TCHAR *a, const char *b)
+{
+	if (strcmp(a, "/") == 0) sprintf(out, "/%s", b);
+	else sprintf(out, "%s/%s", a, b);
+}
+
+// The folder a top item stands for.
+static void item_path(int i, TCHAR *out)
+{
+	int j = 0;
+	if (top_kind(i, &j) == T_DIR) join(out, br_path, (char *)pFolder[j].filename);
+	else strcpy(out, br_path);
+}
+
+// the kernel's own folders on the card's top level hold no games
+static int hidden(const char *name)
+{
+	return at_root() && (!strcasecmp(name, "SAVER") || !strcasecmp(name, "IMGS"));
+}
+
+static int is_dir(FILINFO *fi) { return fi->fattrib == AM_DIR || fi->fattrib == 0x30; }
+
+// Reads the current folder: its subfolders, and whether it holds games.
+static void read_level(void)
+{
+	folder_total = 0;
+	has_self = 0;
+	if (f_opendir(&dir, br_path) == FR_OK) {
+		while (f_readdir(&dir, &fileinfo) == FR_OK && fileinfo.fname[0]) {
+			if (fileinfo.fname[0] == '.') continue;
+			if (is_dir(&fileinfo)) {
+				if (folder_total >= MAX_folder || hidden(fileinfo.fname)) continue;
+				memcpy(pFolder[folder_total].filename, fileinfo.fname, 100);
+				pFolder[folder_total++].filename[99] = 0;
+			} else if (Check_file_type(fileinfo.fname) != 0xff) has_self = 1;
+		}
+		f_closedir(&dir);
+	}
+	Sort_folder(folder_total);
+	has_recent = at_root();
+	g_for = -1;
+	memset(last_game, 0, sizeof last_game);
+	loaded = 1;
+}
+
+// Reads the games of top item i into pFilename_buffer (or the recent list).
+static void read_games(int i)
+{
+	int j;
+	TCHAR p[MAX_path_len];
+	g_count = 0;
+	g_has_dirs = 0;
+	g_for = i;
+	if (top_kind(i, &j) == T_RECENT) {
+		g_count = get_count();
+	} else {
+		item_path(i, p);
+		if (f_opendir(&dir, p) == FR_OK) {
+			while (f_readdir(&dir, &fileinfo) == FR_OK && fileinfo.fname[0]) {
+				if (fileinfo.fname[0] == '.') continue;
+				if (is_dir(&fileinfo)) { g_has_dirs = 1; continue; }
+				if (Check_file_type(fileinfo.fname) == 0xff || g_count >= MAX_files) continue;
+				memcpy(pFilename_buffer[g_count].filename, fileinfo.fname, 100);
+				pFilename_buffer[g_count].filename[99] = 0;
+				pFilename_buffer[g_count++].filesize = fileinfo.fsize;
+			}
+			f_closedir(&dir);
+		}
+		Sort_file(g_count);
+	}
+	game_sel = last_game[i] < g_count ? last_game[i] : 0;
+	game_pos = game_sel << 8;
+}
+
+void browse_reload(void) { loaded = 0; }
+
+// ---- drawing ---------------------------------------------------------------------
+
+static void draw_top(void)
+{
+	ui_clock_on = 1;
+	ui_top(at_root() ? 0 : br_path + 1, 0);
+}
+
+// After another screen: clear what the band doesn't cover, then the top line.
+static void draw_all(void)
+{
+	ui_bg(0, 0, UI_W, UI_H);
+	ui_present_all();
+	draw_top();
+	ShowTime(SD_list, 0);
+}
+
+// part: 1 redraws the folder half, 2 the games half
+static void draw_band(int part)
+{
+	RuleScale top = { top_count(), dir_sel, dir_pos, top_name };
+	RuleScale low = { g_count, game_sel, game_pos, game_name };
+	int games = g_for == dir_sel && g_count;
+	if (part & 1) rule_layout(0, &top, DIR_BASE, DIR_TICKS, 1);
+	if (part & 2) rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
+	int y0 = part & 1 ? BAND_Y : BAND_MID, y1 = part & 2 ? BAND_Y + BAND_H : BAND_MID;
+	for (int y = y0; y < y1; y += UI_STRIP_H) {
+		ui_strip_begin(y, y1 - y);
+		rule_draw(FADE_Y, FADE_Y + FADE_H);
+		if (g_for == dir_sel && !g_count && ui_y0 < GAME_BASE + 4 && ui_y1 > GAME_BASE - 12)
+			ui_label(UI_CX, GAME_BASE, recent_mode() ? gl_no_game_played : "No games", UI_MUTE, 1);
+		rule_line(LINE_Y, LINE_H);
+		rule_dot(DOT_ABOVE, 16 - dot);
+		rule_dot(DOT_BELOW, dot);
+		ui_strip_end();
+	}
+}
+
+// ---- input -------------------------------------------------------------------------
+
+static int first_letter(const char *s)
+{
+	int c = (u8)s[0];
+	return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
+
+// The index after (dir 1) or before (dir -1) sel where the first letter changes.
+static int letter_jump(RuleScale *s, int dir)
+{
+	char a[100], b[100];
+	int n = s->count, t = s->sel;
+	if (n <= 0) return 0;
+	int cur = first_letter(s->name(t, a, sizeof a));
+	if (dir > 0) {
+		while (t < n - 1 && first_letter(s->name(t, b, sizeof b)) == cur) t++;
+	} else {
+		if (t > 0) t--;
+		int c = first_letter(s->name(t, a, sizeof a));
+		while (t > 0 && first_letter(s->name(t - 1, b, sizeof b)) == c) t--;
+	}
+	return t;
+}
+
+static void pick_dir(int s)
+{
+	int n = top_count();
+	if (s < 0) s = 0;
+	if (s > n - 1) s = n - 1;
+	if (s == dir_sel) return;
+	if (g_for == dir_sel && g_for >= 0 && g_for < MAX_folder + 2) last_game[g_for] = game_sel;
+	dir_sel = s;
+	g_wait = 6;              // read its games once the scale has stopped
+}
+
+static void open_dir(int i)
+{
+	int j = 0;
+	if (top_kind(i, &j) != T_DIR) return;
+	TCHAR p[MAX_path_len];
+	item_path(i, p);
+	strcpy(br_path, p);
+	read_level();
+	dir_sel = 0; dir_pos = 0;
+	g_wait = 0;
+}
+
+static void go_up(void)
+{
+	if (at_root()) return;
+	char from[100];
+	strncpy(from, base_name(br_path), 99); from[99] = 0;
+	char *s = strrchr(br_path, '/');
+	if (s == br_path) br_path[1] = 0; else *s = 0;
+	read_level();
+	dir_sel = 0;
+	for (int i = 0; i < top_count(); i++) {
+		int j = 0;
+		if (top_kind(i, &j) == T_DIR && strcmp((char *)pFolder[j].filename, from) == 0) { dir_sel = i; break; }
+	}
+	dir_pos = dir_sel << 8;
+	g_wait = 0;
+}
+
+// asks, then deletes the chosen game from the card
+static void delete_game(void)
+{
+	if (recent_mode() || !g_count) return;
+	char name[100];
+	ui_display_name((char *)pFilename_buffer[game_sel].filename, name, sizeof name);
+	ui_confirm(gl_LSTART_help, name, "Delete this file from the SD card?", "B|CANCEL|A|DELETE");
+	scanKeys();                                 // only presses from here on count
+	keysDown(); keysUp();                       // (libgba keeps presses until they're read)
+	while (1) {
+		VBlankIntrWait();
+		scanKeys();
+		u16 k = keysDown();
+		if (k & KEY_A) {
+			TCHAR p[MAX_path_len];
+			item_path(g_for, p);
+			f_chdir(p);
+			f_unlink((TCHAR *)pFilename_buffer[game_sel].filename);
+			int keep = game_sel;
+			read_games(g_for);
+			game_sel = keep < g_count ? keep : (g_count ? g_count - 1 : 0);
+			game_pos = game_sel << 8;
+			break;
+		}
+		if (k & KEY_B) break;
+	}
+}
+
+// Presses are caught in the VBlank interrupt, so a frame that takes longer
+// to draw can't drop one.
+static volatile u16 k_down, k_up, k_now;
+static void key_irq(void)
+{
+	u16 k = ~REG_KEYINPUT & 0x3FF;
+	k_down |= k & ~k_now;
+	k_up |= k_now & ~k;
+	k_now = k;
+}
+static void keys_on(void)
+{
+	k_now = ~REG_KEYINPUT & 0x3FF;          // what is held coming in counts as already pressed
+	k_down = k_up = 0;
+	irqSet(IRQ_VBLANK, key_irq);
+}
+static void keys_off(void) { irqSet(IRQ_VBLANK, 0); }
+static void keys_take(u16 *down, u16 *held, u16 *up)
+{
+	REG_IME = 0;
+	*down = k_down; *up = k_up; *held = k_now;
+	k_down = k_up = 0;
+	REG_IME = 1;
+}
+
+void browse(TCHAR *path, BrowsePick *pick)
+{
+	if (!loaded) { read_level(); if (dir_sel >= top_count()) dir_sel = 0; dir_pos = dir_sel << 8; }
+	if (top_count() && dir_sel == 0 && has_recent && top_count() > 1 && g_for < 0) {
+		dir_sel = 1; dir_pos = 1 << 8;          // start on the first folder, not on Recently played
+	}
+	if (g_for != dir_sel && top_count()) read_games(dir_sel);
+	if (!g_count) row = 0;
+
+	int hold = 0, hold_dir = 0, l_used = 0, frame = 0, dirty = 1;
+	draw_all();
+	keys_on();
+
+	while (1) {
+		VBlankIntrWait();
+		u16 down, held, up;
+		keys_take(&down, &held, &up);
+
+		// settings
+		if ((down & KEY_START) && !(held & KEY_L)) {
+			keys_off();
+			settings_screen();
+			keys_on();
+			draw_all();
+			dirty = 1;
+			continue;
+		}
+		if ((down & KEY_START) && (held & KEY_L)) {
+			l_used = 1;
+			if (row == 1) { keys_off(); delete_game(); keys_on(); draw_all(); dirty = 1; }
+			continue;
+		}
+
+		// up/down: which scale
+		if ((down & KEY_UP) && row) row = 0;
+		if ((down & KEY_DOWN) && !row && g_for == dir_sel && g_count) row = 1;
+
+		// left/right, with hold to speed up
+		int move = 0;
+		if (down & (KEY_LEFT | KEY_RIGHT)) {
+			hold_dir = (down & KEY_LEFT) ? -1 : 1;
+			hold = 0;
+			move = hold_dir;
+		} else if (hold_dir && (held & (hold_dir < 0 ? KEY_LEFT : KEY_RIGHT))) {
+			hold++;
+			int every = hold > 120 ? 2 : hold > 60 ? 4 : 7;
+			if (hold >= 17 && (hold - 17) % every == 0) move = hold_dir;
+		} else hold_dir = 0;
+		if (move) {
+			if (row) { int s = game_sel + move; if (s >= 0 && s < g_count) game_sel = s; }
+			else pick_dir(dir_sel + move);
+		}
+
+		// L / R: a letter back / on. L acts when let go, unless A or START went with it.
+		if (down & KEY_L) l_used = 0;
+		if ((up & KEY_L) && !l_used) {
+			RuleScale s = row ? (RuleScale){ g_count, game_sel, 0, game_name } : (RuleScale){ top_count(), dir_sel, 0, top_name };
+			int t = letter_jump(&s, -1);
+			if (row) game_sel = t; else pick_dir(t);
+		}
+		if (down & KEY_R) {
+			RuleScale s = row ? (RuleScale){ g_count, game_sel, 0, game_name } : (RuleScale){ top_count(), dir_sel, 0, top_name };
+			int t = letter_jump(&s, 1);
+			if (row) game_sel = t; else pick_dir(t);
+		}
+
+		// A: open or play
+		if (down & KEY_A) {
+			if (held & KEY_L) l_used = 1;
+			if (row == 1 && g_count) {
+				last_game[g_for] = game_sel;
+				pick->recent = recent_mode();
+				pick->index = game_sel;
+				pick->clean = (held & KEY_SELECT) != 0;
+				pick->keyL = (held & KEY_L) != 0;
+				if (!pick->recent) item_path(g_for, path);
+				keys_off();
+				return;
+			}
+			if (row == 0 && top_count()) {
+				int j = 0;
+				if (g_for != dir_sel) read_games(dir_sel);
+				if (top_kind(dir_sel, &j) == T_DIR && g_has_dirs) { open_dir(dir_sel); draw_top(); ShowTime(SD_list, 0); }
+				else if (g_count) row = 1;
+			}
+		}
+		// B: back to the folders, then up a folder
+		if (down & KEY_B) {
+			if (row) row = 0;
+			else if (!at_root()) { go_up(); draw_top(); ShowTime(SD_list, 0); }
+		}
+
+		// the games follow the folder once it has stopped
+		if (g_for != dir_sel) {
+			if (g_wait > 0) g_wait--;
+			if (g_wait <= 0 && (dir_pos >> 8) == dir_sel) { read_games(dir_sel); dirty = 1; }
+		}
+		if (!g_count) row = 0;
+
+		int part = rule_ease(&dir_pos, dir_sel) | rule_ease(&game_pos, game_sel) << 1;
+		int t = row ? 16 : 0;
+		if (dot != t) { dot += dot < t ? 1 : -1; part = 3; }       // about 0.25 s from one to the other
+		if (dirty || down || up) part = 3;
+		if (part) draw_band(part);
+		dirty = 0;
+		if (++frame % 30 == 0) ShowTime(SD_list, 0);
+	}
+}

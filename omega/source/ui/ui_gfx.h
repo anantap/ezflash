@@ -18,7 +18,8 @@ typedef struct {
 } UiFont;
 
 extern const UiFont ui_font_body, ui_font_bold, ui_font_small, ui_font_title;
-extern u16 *const ui_buf;
+extern u16 *ui_buf;
+extern int ui_y0, ui_y1;                                       // rows drawing may touch
 
 u16  ui_mix(u16 a, u16 b, int t);                              // t: 0 (a) .. 16 (b)
 void ui_fill(int x, int y, int w, int h, u16 c);
@@ -43,5 +44,12 @@ int  ui_text_center(const UiFont *f, int cx, int y, const char *s, u16 c);
 extern int ui_hold;                                            // while set, ui_present() shows nothing
 void ui_present(int x, int y, int w, int h);                   // buffer → screen
 void ui_present_all(void);
+
+// Draws straight to the screen, a few rows at a time, through a buffer in
+// fast IWRAM: begin clears it and limits drawing to those rows, end copies
+// them to the screen. Nothing reaches the off-screen buffer meanwhile.
+#define UI_STRIP_H 8
+void ui_strip_begin(int y, int h);
+void ui_strip_end(void);
 
 #endif

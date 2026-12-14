@@ -27,16 +27,49 @@ u32 sim_read_sectors(u32 sector, u16 count, u8 *buf)
 	return 0;
 }
 
-// A clock that starts at 21:41:30 and runs at about real speed: the menu asks
-// for the time once per loop, every second frame.
-void sim_gettime(u8 *bcd)
+// A clock that starts on 13 December 2026 at 21:41:30 and moves on a second
+// every 30 reads (the menu reads it about twice a second). Settings can set it.
+static u32 sim_base = 21 * 3600 + 41 * 60 + 30, sim_calls;
+static u8 sim_y = 26, sim_mo = 12, sim_d = 13;
+static u8 bcd(u32 v) { return (v / 10) << 4 | v % 10; }
+
+void sim_gettime(u8 *out)
 {
-	static u32 calls;
-	u32 s = 21 * 3600 + 41 * 60 + 30 + calls++ / 30;
-	u32 h = (s / 3600) % 24, m = (s / 60) % 60, sec = s % 60;
-	bcd[0] = (h / 10) << 4 | h % 10;
-	bcd[1] = (m / 10) << 4 | m % 10;
-	bcd[2] = (sec / 10) << 4 | sec % 10;
+	u32 s = sim_base + sim_calls++ / 30;
+	out[0] = bcd((s / 3600) % 24);
+	out[1] = bcd((s / 60) % 60);
+	out[2] = bcd(s % 60);
+}
+
+void sim_getdate(u8 *out)
+{
+	u8 t[3];
+	sim_gettime(t);
+	out[0] = bcd(sim_y); out[1] = bcd(sim_mo); out[2] = bcd(sim_d); out[3] = 0;
+	out[4] = t[0]; out[5] = t[1]; out[6] = t[2];
+}
+
+void sim_settime(const u8 *d)
+{
+	sim_y = d[0]; sim_mo = d[1]; sim_d = d[2];
+	sim_base = d[4] * 3600 + d[5] * 60 + d[6];
+	sim_calls = 0;
+}
+
+// The settings block, in RAM: empty (0xFFFF, so the kernel's defaults) until saved.
+static u16 sim_set[0x100];
+static int sim_set_saved;
+
+u16 sim_read_set(u32 offset)
+{
+	return sim_set_saved && offset < 0x100 ? sim_set[offset] : 0xFFFF;
+}
+
+void sim_save_set(const u16 *buf, u32 bytes)
+{
+	if (bytes > sizeof sim_set) bytes = sizeof sim_set;
+	memcpy(sim_set, buf, bytes);
+	sim_set_saved = 1;
 }
 
 // No real NOR to walk: the NOR table the preview ROM carries is the list.
