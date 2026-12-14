@@ -39,6 +39,11 @@ CFLAGS	:=	-g -Wall -Os\
 		$(ARCH)
 
 CFLAGS	+=	$(INCLUDE)
+# the stock code predates GCC 14, which makes these errors
+CFLAGS	+=	-Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-int -Wno-error=return-mismatch
+ifeq ($(PERF),1)
+CFLAGS	+=	-DEZ_PERF
+endif
 ifeq ($(SIM),1)
 CFLAGS	+=	-DEZ_SIM
 endif

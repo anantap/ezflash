@@ -4,21 +4,26 @@
 # On a Mac or Windows with devkitPro installed, skip this and use theirs.
 #   sudo apt-get install gcc-arm-none-eabi libnewlib-arm-none-eabi
 #   tools/setup-toolchain.sh [/opt/devkitpro]
+# On a Mac without devkitPro: unpack Arm's arm-none-eabi toolchain (developer.arm.com,
+# "darwin-arm64-arm-none-eabi") anywhere and point ARM_TOOLCHAIN at it:
+#   ARM_TOOLCHAIN=~/opt/arm-gnu-toolchain-14.2.rel1-darwin-arm64-arm-none-eabi tools/setup-toolchain.sh ~/opt/devkitpro
 set -euo pipefail
 DKP=${1:-/opt/devkitpro}
 SRC=$DKP/src
 DKA=$DKP/devkitARM
+TC=${ARM_TOOLCHAIN:-/usr}
+export PATH=$TC/bin:$PATH
 mkdir -p "$SRC" "$DKA/bin" "$DKA/arm-none-eabi/lib" "$DKP/tools/bin"
 
 clone() { [ -d "$SRC/$1" ] || git clone -q --depth 1 "https://github.com/devkitPro/$1" "$SRC/$1"; }
 for r in libgba devkitarm-crtls devkitarm-rules gba-tools general-tools maxmod; do clone "$r"; done
 
 # Toolchain binaries under devkitARM/bin, named as devkitARM names them.
-for t in /usr/bin/arm-none-eabi-*; do ln -sf "$t" "$DKA/bin/$(basename "$t")"; done
+for t in "$TC"/bin/arm-none-eabi-*; do ln -sf "$t" "$DKA/bin/$(basename "$t")"; done
 # gcc and g++ must find gba.specs, the crt0 and the linker scripts, as devkitARM's do.
 for t in gcc g++; do
   rm -f "$DKA/bin/arm-none-eabi-$t"
-  printf '#!/bin/sh\nexec /usr/bin/arm-none-eabi-%s -B%s/arm-none-eabi/lib "$@"\n' "$t" "$DKA" > "$DKA/bin/arm-none-eabi-$t"
+  printf '#!/bin/sh\nexec %s/bin/arm-none-eabi-%s -B%s/arm-none-eabi/lib "$@"\n' "$TC" "$t" "$DKA" > "$DKA/bin/arm-none-eabi-$t"
   chmod +x "$DKA/bin/arm-none-eabi-$t"
 done
 

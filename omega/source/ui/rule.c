@@ -176,12 +176,12 @@ void rule_dot(int cy, int a)
 	else ui_shade(UI_CX - 2, cy - 2, 5, 5, UI_BLUE, a);
 }
 
-int rule_ease(s32 *pos, int sel)
+int rule_spring(s32 *pos, s32 *vel, int sel)
 {
 	s32 t = sel << 8, d = t - *pos;
-	if (!d) return 0;
-	if (d > -3 && d < 3) { *pos = t; return 1; }
-	*pos += (d * 90) >> 8;                           // about 0.35 of the way
-	if ((d * 90) >> 8 == 0) *pos += d > 0 ? 1 : -1;
+	if (!d && !*vel) return 0;
+	if (d > -4 && d < 4 && *vel > -4 && *vel < 4) { *pos = t; *vel = 0; return 1; }
+	*vel += (60 * d - 180 * *vel) >> 8;          // a spring a little under critical damping
+	*pos += *vel;
 	return 1;
 }

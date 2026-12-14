@@ -62,6 +62,16 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   scanlines a frame has (games; folders 154), so it stays at 60 fps. Moving
   between the scales redraws only the blue squares. Presses are caught in the
   VBlank interrupt, so a slower frame can't drop one. `sim/perf.sh` measures it.
+- Sliding eases on a spring (a soft start, no snap at the end), and holding
+  left or right glides at a speed that builds up instead of stepping in beats.
+- A folder's games are read a piece per frame and sorted as they come, so a
+  big folder never freezes the menu, and moving on drops the read. The stock
+  bubble sort took 7 s on a 400-game folder in the emulator; it now loads in
+  about 1 s, and the games fade in. Settings and the loading screen fade
+  through black, by the GBA's own dimming.
+- `tools/build.sh omega perf` makes a test kernel (`out/perf/ezkernel.bin`)
+  that shows its slowest frame of sliding and its slowest folder load at the
+  bottom of the screen, to check a real cart keeps up.
 
 ### In-game menu
 
@@ -139,7 +149,10 @@ tools/build.sh omega            # → out/ezkernel.bin      (original Omega)
 tools/build.sh de               # → out/ezkernelnew.bin   (Omega DE)
 ```
 
-With devkitPro installed, skip `setup-toolchain.sh` and set `DEVKITPRO`.
+With devkitPro installed, skip `setup-toolchain.sh` and set `DEVKITPRO`. On a
+Mac without it, unpack Arm's arm-none-eabi toolchain and run
+`ARM_TOOLCHAIN=<its folder> tools/setup-toolchain.sh ~/opt/devkitpro`, then
+build with `DEVKITPRO=~/opt/devkitpro`.
 
 ## Trying it in an emulator
 

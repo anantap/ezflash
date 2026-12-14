@@ -2,6 +2,7 @@
 // off-screen buffer (ui_gfx.c) and is shown with ui_present().
 #include <stdio.h>
 #include <string.h>
+#include <gba_systemcalls.h>
 #include "ui.h"
 
 // ---- text by baseline ----------------------------------------------------------
@@ -209,6 +210,7 @@ void ui_loading(const char *name, const char *status)
 	if (ui_loading_addons) ui_label(UI_CX, ADDON_BASE, ui_loading_addons, UI_MUTE, 1);
 	if (status) ui_label(UI_CX, STATUS_BASE, status, UI_MUTE, 1);
 	ui_present_all();
+	ui_fade_in();                        // after the browser faded out to start the game
 }
 
 void ui_progress(u32 done, u32 total, const char *label)
@@ -226,4 +228,68 @@ void ui_status(const char *msg)
 	ui_bg(0, STATUS_Y, UI_W, 24);
 	if (msg) ui_label(UI_CX, STATUS_BASE, msg, UI_FAINT, 1);
 	ui_present(0, STATUS_Y, UI_W, 24);
+}
+
+// ---- fades -----------------------------------------------------------------------
+// The GBA dims the screen itself (brightness decrease on BG2, the mode 3
+// screen), so a fade costs nothing to draw. Only these touch the blend and
+// window registers, and a fade in leaves them off, as a game expects them.
+
+#define R_DISPCNT (*(vu16 *)0x04000000)
+#define R_WIN0H   (*(vu16 *)0x04000040)
+#define R_WIN0V   (*(vu16 *)0x04000044)
+#define R_WININ   (*(vu16 *)0x04000048)
+#define R_WINOUT  (*(vu16 *)0x0400004A)
+#define R_BLDCNT  (*(vu16 *)0x04000050)
+#define R_BLDY    (*(vu16 *)0x04000054)
+#define DIM_BG2   0x00C4                 // BG2 first target, brightness decrease
+#define FADE_FRAMES 6
+
+static int dark;                         // the whole screen is faded out
+
+// VBlankIntrWait never returns with interrupts off: then a fade is a cut
+static int can_wait(void) { return *(vu16 *)0x04000208 && (*(vu16 *)0x04000200 & 1); }
+
+static void band_off(void)
+{
+	R_DISPCNT &= ~0x2000;                // window 0 off
+	R_BLDCNT = 0;
+	R_BLDY = 0;
+}
+
+void ui_fade_out(void)
+{
+	if (dark) return;
+	band_off();
+	R_BLDCNT = DIM_BG2;
+	for (int i = 1; i <= FADE_FRAMES; i++) {
+		if (can_wait()) VBlankIntrWait();
+		R_BLDY = i * 16 / FADE_FRAMES;
+	}
+	dark = 1;
+}
+
+void ui_fade_in(void)
+{
+	if (!dark) return;
+	for (int i = FADE_FRAMES - 1; i >= 0 && can_wait(); i--) {
+		VBlankIntrWait();
+		R_BLDY = i * 16 / FADE_FRAMES;
+	}
+	R_BLDY = 0;
+	R_BLDCNT = 0;
+	dark = 0;
+}
+
+void ui_band_dim(int y0, int y1, int level)
+{
+	if (dark) return;
+	if (level <= 0) { band_off(); return; }
+	R_WIN0H = UI_W;                      // x 0 .. 240
+	R_WIN0V = (y0 << 8) | y1;
+	R_WININ = 0x24;                      // inside: BG2, with the dimming
+	R_WINOUT = 0x04;                     // outside: BG2 as it is
+	R_BLDCNT = DIM_BG2;
+	R_BLDY = level > 16 ? 16 : level;
+	R_DISPCNT |= 0x2000;
 }
