@@ -1093,7 +1093,7 @@ igm_draw:
 8:	ldmfd	sp!,{r4-r10,pc}
 	.ltorg
 igm_names:
-	.word	w_reset-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
+	.word	w_quit-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
 	.align
 	.align
 register_list:

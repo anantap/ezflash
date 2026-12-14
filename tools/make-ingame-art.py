@@ -27,7 +27,7 @@ BASE = 12
 
 WORDS = [
     ("w_paused", "Paused"),
-    ("w_reset", "Reset"),
+    ("w_quit", "Quit to menu"),
     ("w_save", "Save state"),
     ("w_load", "Load state"),
     ("w_cheats", "Cheats"),

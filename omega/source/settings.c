@@ -40,7 +40,7 @@ static const Row rows[] = {
 	{ STEP, S_YEAR, "Year", 0 },
 	{ TOGGLE, S_GAMECLOCK, "Game clock", 0 },
 	{ HEAD, S_NONE, "In game", 0 },
-	{ TOGGLE, S_RESET, "Reset", 0 },
+	{ TOGGLE, S_RESET, "Quit to menu", 0 },
 	{ TOGGLE, S_RTS, "Save state", 0 },
 	{ TOGGLE, S_SLEEP, "Sleep", 0 },
 	{ TOGGLE, S_ENGINE, "Patch engine", 0 },

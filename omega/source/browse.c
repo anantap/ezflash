@@ -163,6 +163,52 @@ static void read_games(int i)
 
 void browse_reload(void) { loaded = 0; }
 
+// The first time the browser shows (switching on, or coming back from a game
+// with Quit to menu, which restarts the kernel): the folder of the game played
+// last, on that game. Anything missing: the card's top level, as before.
+static int started;
+static void resume_last(void)
+{
+	started = 1;
+	if (!get_count()) return;
+	const char *last = (const char *)p_recently_play[0];
+	const char *file = strrchr(last, '/');
+	if (!file || file - last >= MAX_path_len) return;
+	TCHAR folder[MAX_path_len];
+	memcpy(folder, last, file - last);
+	folder[file - last] = 0;
+	file++;
+
+	// the folder is an item of its parent; a game on the top level is under "SD"
+	int item = -1, j = 0;
+	if (!folder[0]) {
+		strcpy(br_path, "/");
+		read_level();
+		if (has_self) item = has_recent;
+	} else {
+		const char *name = base_name(folder);
+		int n = name - 1 - folder;
+		if (n == 0) strcpy(br_path, "/");
+		else { memcpy(br_path, folder, n); br_path[n] = 0; }
+		read_level();
+		for (j = 0; j < (int)folder_total; j++)
+			if (!strcmp((char *)pFolder[j].filename, name)) { item = has_recent + has_self + j; break; }
+	}
+	if (item < 0) {                              // gone: start at the top
+		strcpy(br_path, "/");
+		read_level();
+		return;
+	}
+	dir_sel = item; dir_pos = item << 8;
+	read_games(item);
+	for (int i = 0; i < g_count; i++)
+		if (!strcmp((char *)pFilename_buffer[i].filename, file)) {
+			game_sel = i; game_pos = i << 8; last_game[item] = i;
+			row = 1; dot = 16;                   // on the games, the square below
+			break;
+		}
+}
+
 // ---- drawing ---------------------------------------------------------------------
 
 static void draw_top(void)
@@ -341,6 +387,7 @@ static void keys_take(u16 *down, u16 *held, u16 *up)
 
 void browse(TCHAR *path, BrowsePick *pick)
 {
+	if (!started) resume_last();
 	if (!loaded) { read_level(); if (dir_sel >= top_count()) dir_sel = 0; dir_pos = dir_sel << 8; }
 	if (top_count() && dir_sel == 0 && has_recent && top_count() > 1 && g_for < 0) {
 		dir_sel = 1; dir_pos = 1 << 8;          // start on the first folder, not on Recently played

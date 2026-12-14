@@ -907,9 +907,9 @@ re_showfile:
 	static char addons[64];
 	addons[0] = 0;
 	if (!is_EMU && !pick.clean) {
-		if (gl_reset_on == 1) strcat(addons, "Reset  ");
-		if (gl_rts_on == 1) strcat(addons, "Save state  ");
-		if (gl_sleep_on == 1) strcat(addons, "Sleep  ");
+		if (gl_reset_on == 1) strcat(addons, "Quit to menu, ");
+		if (gl_rts_on == 1) strcat(addons, "Save state, ");
+		if (gl_sleep_on == 1) strcat(addons, "Sleep, ");
 	}
 	MENU_line = addons[0] ? 1 : 0;
 	if (addons[0]) addons[strlen(addons) - 2] = 0;

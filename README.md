@@ -47,8 +47,10 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 
 - **Recently played** is the first folder; a folder's own games show under its
   name, its subfolders beside it.
+- It opens where you left off: in the folder of the game played last, on that
+  game (also after **Quit to menu** in a game, which restarts the kernel).
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
-  game clock, the in-game add-ons (reset, save state, sleep, patch engine), the
+  game clock, the in-game add-ons (quit to menu, save state, sleep, patch engine), the
   sleep and menu key combinations, the buttons, and the version.
   The blue square marks the setting you're on; L and R jump a section back or on.
 - The loading screen says which add-ons the game starts with.
@@ -74,18 +76,22 @@ same style: "Paused", the rows in Geist, the blue square on the row you're on.
 Up / down choose (they wrap), A does it, B goes back to the game.
 **Cheats** only shows when the game has cheats, and A switches it On or Off.
 
-- Only its drawing changed. Reset, save and load are EZ-FLASH's own code, as
-  before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
+- **Quit to menu** (the stock kernel's "Reset") ends the game and goes back to
+  the browser, on that game: it switches the cart back to the kernel and
+  restarts. What the game saved itself is already on the card, in its `.sav`.
+- Only its drawing and names changed. Quitting, save and load are EZ-FLASH's
+  own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
   kernel copies onto the end of each game, in 4 KB it keeps free there. The
   words are prerendered letters (`tools/make-ingame-art.py`), and
   `tools/build.sh` stops if the menu outgrows those 4 KB.
-- It opens when Save state is on together with Reset or Sleep (or with
-  cheats). With Save state the only add-on there is no menu, as in the stock
+- It opens when Save state is on together with Quit to menu or Sleep (or with
+  cheats). With Quit to menu on and Save state off, the menu keys quit straight
+  away. With Save state the only add-on there is no menu, as in the stock
   kernel: L + R + SELECT saves and L + R + START loads. Settings lists them
   under Keys.
 - Tested in mGBA with a stand-in game (`sim/ingame/`): drawing, moving, B back
   to the game, Cheats On / Off and the "Save state is off" line. Saving,
-  loading and reset jump into the game itself and need a real cart to test.
+  loading and quitting jump into the game or the cart itself and need a real cart to test.
 
 The earlier MinUI-style look for this cart is in the git history, up to commit
 `c5e03a7`.
