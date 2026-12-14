@@ -12,3 +12,4 @@ omega/build-simperf/
 omega/*.gba
 omega/*.elf
 omega/*.map
+sim/web/vendor/

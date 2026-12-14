@@ -163,6 +163,12 @@ sim/shots.sh omega              # plays sim/tour-omega.txt headless → out/shot
 sim/ingame/shots.sh             # the in-game menu over a stand-in game → out/shots-ingame/
 ```
 
+To try the controls by hand, in a browser: `tools/build.sh omega sim`, then
+`node sim/web/serve.mjs` and open http://localhost:8765. It runs the preview
+kernel in mGBA (WebAssembly) with the GBA's buttons on screen and on the
+keyboard: arrows, X or Enter = A, Z or Backspace = B, A / S = L / R,
+Shift = START, Space = SELECT.
+
 See [sim/README.md](sim/README.md).
 
 ## Where things are
