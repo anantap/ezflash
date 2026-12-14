@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Omega simulator</title>
+<style>
+@font-face { font-family: Geist; src: url(/fonts/geist/Geist-Regular.ttf); }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #111; color: #8b8b8b; font: 13px/1.6 Geist, system-ui, sans-serif; }
+body { min-height: 100vh; display: flex; justify-content: center; padding: 24px 16px; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.gba { width: min(720px, 100%); display: flex; flex-direction: column; gap: 24px; }
+.shoulders { display: flex; justify-content: space-between; }
+.bezel { background: #1c1c1c; border: 1px solid #262626; border-radius: 16px; padding: 16px; }
+canvas { display: block; width: 100%; aspect-ratio: 3 / 2; background: #000; image-rendering: pixelated; image-rendering: crisp-edges; }
+.pad { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 16px; }
+.dpad { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 48px); gap: 8px; }
+.mid { display: flex; gap: 8px; justify-content: center; }
+.ab { display: flex; gap: 16px; align-items: center; }
+button { font: inherit; color: #f2f2f2; background: #262626; border: 1px solid #333; border-radius: 999px; min-width: 48px; height: 48px;
+  letter-spacing: .08em; cursor: pointer; padding: 0; }
+button.on { background: #3a3a3a; }
+.dpad button { border-radius: 8px; min-width: 0; }
+.ab button { width: 56px; height: 56px; }
+.mid button { height: 32px; font-size: 10px; padding: 0 12px; }
+.keys { text-align: center; font-size: 12px; }
+.keys b { color: #f2f2f2; font-weight: 400; }
+.status { text-align: center; font-size: 12px; min-height: 20px; }
+.status .dot { display: inline-block; width: 8px; height: 8px; background: #7c7cff; margin-right: 8px; }
+</style>
+</head>
+<body>
+<div class="gba">
+  <div class="shoulders"><button data-k="L">L</button><button data-k="R">R</button></div>
+  <div class="bezel"><canvas id="screen" width="240" height="160"></canvas></div>
+  <div class="pad">
+    <div class="dpad">
+      <span></span><button data-k="Up">▲</button><span></span>
+      <button data-k="Left">◀</button><span></span><button data-k="Right">▶</button>
+      <span></span><button data-k="Down">▼</button><span></span>
+    </div>
+    <div class="mid"><button data-k="Select">SELECT</button><button data-k="Start">START</button></div>
+    <div class="ab"><button data-k="B">B</button><button data-k="A">A</button></div>
+  </div>
+  <div class="status" id="status">Starting mGBA…</div>
+  <div class="keys">Keyboard: <b>arrows</b> move · <b>X</b> or <b>Enter</b> = A · <b>Z</b> or <b>Backspace</b> = B · <b>A</b> / <b>S</b> = L / R · <b>Shift</b> = START · <b>Space</b> = SELECT<br>
+  The real kernel, built with <b>tools/build.sh omega sim</b>, on the fake SD card. Games don't start here: there is no PSRAM.</div>
+</div>
+<script>
+// before the module: anything that stops it from loading shows here
+addEventListener('error', e => { document.getElementById('status').textContent = 'Error: ' + (e.message || e.target?.src || e); }, true);
+addEventListener('unhandledrejection', e => { document.getElementById('status').textContent = 'Error: ' + (e.reason?.message || e.reason); });
+setTimeout(() => { const s = document.getElementById('status'); if (/^(Starting|Fetching|Loading)/.test(s.textContent)) s.textContent = s.textContent + ' still, after 12 s. isolated: ' + crossOriginIsolated + ', SharedArrayBuffer: ' + (typeof SharedArrayBuffer) + ', module loaded: ' + !!window.mgbaLoaded; }, 12000);
+</script>
+<script type="module">
+window.mgbaLoaded = 1;
+import mGBA from '/vendor/mgba.wrapper.js';
+
+const status = document.getElementById('status');
+const say = t => { status.innerHTML = t; };
+const canvas = document.getElementById('screen');
+
+if (!crossOriginIsolated) say('This page needs cross-origin isolation: open it from <b>node sim/web/serve.mjs</b>.');
+
+let core = null;
+// A tap can press and release between two of the GBA's frames, and the
+// kernel would never see it: each press lasts at least 4 frames.
+const MIN_MS = 70;
+const held = new Map();                       // button → { n: sources holding it, t: when pressed, timer }
+function light(k, on) { for (const b of document.querySelectorAll(`button[data-k="${k}"]`)) b.classList.toggle('on', on); }
+function down(k) {
+  const h = held.get(k) || { n: 0 };
+  clearTimeout(h.timer);
+  if (h.n++ === 0 && !h.timer) { h.t = performance.now(); core?.buttonPress(k); }
+  h.timer = 0;
+  held.set(k, h);
+  light(k, true);
+}
+function up(k) {
+  const h = held.get(k);
+  if (!h || h.n === 0) return;
+  if (--h.n > 0) return;
+  const release = () => { h.timer = 0; if (h.n === 0) { core?.buttonUnpress(k); light(k, false); } };
+  const wait = h.t + MIN_MS - performance.now();
+  if (wait > 0) h.timer = setTimeout(release, wait); else release();
+}
+
+const KEYS = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down', x: 'A', X: 'A', Enter: 'A',
+  z: 'B', Z: 'B', Backspace: 'B', a: 'L', A: 'L', s: 'R', S: 'R', ' ': 'Select', Shift: 'Start' };
+addEventListener('keydown', e => { const k = KEYS[e.key]; if (k) { e.preventDefault(); if (!e.repeat) down(k); } });
+addEventListener('keyup', e => { const k = KEYS[e.key]; if (k) { e.preventDefault(); up(k); } });
+addEventListener('blur', () => { for (const [k, h] of held) if (h.n > 0) { h.n = 1; up(k); } });
+for (const b of document.querySelectorAll('button[data-k]')) {
+  const k = b.dataset.k;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); down(k); });
+  const end = () => up(k);
+  b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
+}
+
+try {
+  say('Starting mGBA… (WebAssembly)');
+  core = await mGBA({ canvas });
+  say('Starting mGBA… (files)');
+  await core.FSInit();
+  core.toggleInput(false);                    // only this page's keys and buttons reach the GBA
+  say('Fetching the kernel…');
+  const r = await fetch('/omega.gba');
+  if (!r.ok) throw new Error(await r.text());
+  const file = new File([await r.blob()], 'omega.gba');
+  say('Loading the kernel…');
+  await new Promise(done => core.uploadRom(file, done));
+  if (!core.loadGame(core.filePaths().gamePath + '/omega.gba')) throw new Error('mGBA could not load the kernel.');
+  core.setVolume(0);
+  say('<span class="dot"></span>Running the Omega kernel');
+} catch (e) {
+  say(String(e.message || e));
+}
+</script>
+</body>
+</html>
