@@ -23,22 +23,8 @@
 #include "showcht.h"
 #include "browse.h"
 
-#include "images/splash.h"
-#include "images/SD.h"
-#include "images/NOR.h" 
-#include "images/SET.h"
-#include "images/HELP.h"
-#include "images/RECENTLY.h"
-
-#include "images/MENU.h"
-#include "images/icons.h"
-#include "images/nor_icon.h"
-#include "images/icon_FC.h"
-#include "images/icon_GB.h"
-#include "images/NOTFOUND.h"
-
-#include "images/Chinese_manual.h"
-#include "images/English_manual.h"
+// The stock pictures (pages, icons, splash, manuals) are gone: the new menu
+// draws its own. draw.c keeps a stand-in for the five pages the code still names.
 
 #include "jagoombacolor.h"
 #include "pocketnes.h"

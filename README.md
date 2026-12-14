@@ -119,8 +119,10 @@ has run on real hardware yet.** Before you flash one:
 4. Firmware: this kernel carries FPGA firmware 9 and only updates carts with an
    older one. A cart already on `FW:9` is left as it is.
 
-The original Omega's upgrade file is the built kernel alone (1.35 MB of the
-2 MB its NOR keeps for it). The DE's is the kernel padded to 1 MB followed by
+The original Omega's upgrade file is the built kernel alone (827 KB of the
+2 MB its NOR keeps for it; the stock kernel is 1.35 MB). The stock pictures
+the new menu never shows (page backgrounds, splash, icons, manuals) are left
+out. The DE's is the kernel padded to 1 MB followed by
 the official `image.bin`, byte for byte, as EZ-FLASH's tool lays it out.
 
 ## Building

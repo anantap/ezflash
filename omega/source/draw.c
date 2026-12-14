@@ -35,8 +35,10 @@ void IWRAM_CODE Clear(u16 x, u16 y, u16 w, u16 h, u16 c, u8 isDrawDirect)
 		DMA3COPY((void *)&fill, p+yi*240+x, DMA_SRC_FIXED | DMA16 | ww);
 }
 //******************************************************************************
-// The stock full-page pictures. The new menu draws its own plain page instead.
-extern const unsigned char gImage_SD[], gImage_NOR[], gImage_SET[], gImage_HELP[], gImage_RECENTLY[];
+// The stock full-page pictures. The new menu draws its own plain page instead,
+// so they're no longer in the kernel (76.8 KB each): the stock code still
+// passes them around, so each is a one-byte stand-in to tell them apart.
+const unsigned char gImage_SD[1], gImage_NOR[1], gImage_SET[1], gImage_HELP[1], gImage_RECENTLY[1];
 
 static int page_image(const u16 *g)
 {
