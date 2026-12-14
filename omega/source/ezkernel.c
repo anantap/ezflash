@@ -657,52 +657,27 @@ void save_set_info_SELECT(void)
 }
 //---------------------------------------------------------------------------------
 //Sort folder
-void Sort_folder(folder_total)
+// Both sorted by name with qsort: the stock bubble sort took seconds on a
+// folder of a few hundred games (n*n/2 compares, three DMA copies a swap).
+// Names in one folder differ, so the order is the same as before.
+static int by_folder_name(const void *a, const void *b)
 {
-	u32 ret;
-	u32 i;
-	int get;
-	if(folder_total>1)
-	{
-		for(ret=0;ret<folder_total-1;ret++)
-		{
-			for(i=0;i<folder_total-ret-1;i++)
-			{
-				get = strcmp(pFolder[i].filename,pFolder[i+1].filename) ;
-				if(get>0)
-				{
-					dmaCopy(&pFolder[i+1],&(pFilename_temp.filename),sizeof(FM_Folder_FS));
-					dmaCopy(&pFolder[i],&pFolder[i+1],sizeof(FM_Folder_FS));
-					dmaCopy(&(pFilename_temp.filename),&pFolder[i],sizeof(FM_Folder_FS));					
-				}
-			}
-		}
-	}
+	return strcmp((const char *)((const FM_Folder_FS *)a)->filename, (const char *)((const FM_Folder_FS *)b)->filename);
+}
+static int by_file_name(const void *a, const void *b)
+{
+	return strcmp((const char *)((const FM_FILE_FS *)a)->filename, (const char *)((const FM_FILE_FS *)b)->filename);
+}
+void Sort_folder(u32 folder_total)
+{
+	if (folder_total > 1) qsort(pFolder, folder_total, sizeof(FM_Folder_FS), by_folder_name);
 }
 //---------------------------------------------------------------------------------
 //Sort file 
-void Sort_file(game_total_SD)
+void Sort_file(u32 game_total_SD)
 {
-	u32 ret;
-	u32 i;
-	int get;
-	if(game_total_SD>1)
-	{
-		for(ret=0;ret<game_total_SD-1;ret++)
-		{
-			for(i=0;i<game_total_SD-ret-1;i++)
-			{
-				get = strcmp(pFilename_buffer[i].filename,pFilename_buffer[i+1].filename) ;
-				if(get>0)
-				{
-					dmaCopy(&pFilename_buffer[i+1],&pFilename_temp,sizeof(FM_FILE_FS));
-					dmaCopy(&pFilename_buffer[i],&pFilename_buffer[i+1],sizeof(FM_FILE_FS));
-					dmaCopy(&pFilename_temp,&pFilename_buffer[i],sizeof(FM_FILE_FS));					
-				}
-			}
-		}
-	}	
-}	
+	if (game_total_SD > 1) qsort(pFilename_buffer, game_total_SD, sizeof(FM_FILE_FS), by_file_name);
+}
 //---------------------------------------------------------------------------------
 u32 Load_Thumbnail(TCHAR *pfilename_pic)
 {

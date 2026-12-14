@@ -20,6 +20,9 @@ void rule_draw(int fy0, int fy1);
 void rule_line(int y, int h);             // the white centre line
 void rule_dot(int cy, int a);             // Ukur's square mode dot, a: 0..16
 
-// Moves pos a third of the way to sel, as the prototype's easing. Returns 1 while it moves.
-int rule_ease(s32 *pos, int sel);
+// Moves pos towards sel on a spring, vel its speed (both in 1/256 of an
+// item, per frame): it starts softly, carries its speed when sel moves on
+// (holding left or right glides), and settles in about 8 frames without
+// overshooting. Set vel to 0 wherever pos jumps. Returns 1 while it moves.
+int rule_spring(s32 *pos, s32 *vel, int sel);
 #endif

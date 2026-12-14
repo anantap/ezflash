@@ -39,6 +39,15 @@ CFLAGS	:=	-g -Wall -Os\
 		$(ARCH)
 
 CFLAGS	+=	$(INCLUDE)
+# the stock code predates GCC 14, which makes these errors (return-mismatch
+# is new in 14: older compilers reject the option)
+CFLAGS	+=	-Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=int-conversion -Wno-error=implicit-int
+ifneq ($(shell $(CC) -Q --help=warnings 2>/dev/null | grep -c Wreturn-mismatch),0)
+CFLAGS	+=	-Wno-error=return-mismatch
+endif
+ifeq ($(PERF),1)
+CFLAGS	+=	-DEZ_PERF
+endif
 ifeq ($(SIM),1)
 CFLAGS	+=	-DEZ_SIM
 endif

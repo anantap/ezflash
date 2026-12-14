@@ -341,6 +341,7 @@ void settings_screen(void)
 	scanKeys();                                       // the START that opened this is not a press here:
 	keysDown(); keysUp(); keysDownRepeat();           // libgba keeps presses until they're read
 	draw();
+	ui_fade_in();                                     // the browser faded out to open this
 	while (1) {
 		VBlankIntrWait();
 		scanKeys();

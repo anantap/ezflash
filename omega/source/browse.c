@@ -25,8 +25,8 @@ extern FIL gfile;
 extern DIR dir;
 extern FILINFO fileinfo;
 u32 get_count(void);
-void Sort_folder();
-void Sort_file();
+void Sort_folder(u32 n);
+void Sort_file(u32 n);
 u32 Check_file_type(TCHAR *pfilename);
 
 // layout (as the prototype)
@@ -41,6 +41,7 @@ u32 Check_file_type(TCHAR *pfilename);
 #define BAND_Y      32     // what is drawn each frame: under the top line ...
 #define BAND_H      96     // ... to just under the lower dot
 #define BAND_MID    80     // folders above, games below: each half redraws on its own
+#define GAMES_Y     96     // the games names fade in below this (the centre line ends here)
 #define FADE_Y      40
 #define FADE_H      80
 
@@ -49,10 +50,14 @@ enum { T_RECENT, T_SELF, T_DIR };
 static TCHAR br_path[MAX_path_len] = "/";
 static int has_recent, has_self, loaded;
 static int dir_sel, game_sel, row;             // row 0: folders, 1: games
-static s32 dir_pos, game_pos;
+static s32 dir_pos, game_pos, dir_vel, game_vel;   // where each scale is, and how fast it moves
 static int dot = 0;                            // 0 above (folders) .. 16 below (games)
 static int g_for = -1, g_count, g_has_dirs, g_wait;
+static int reading, r_count;                   // a folder open in dir, being read for g_for; how many so far
 static u16 last_game[MAX_folder + 2];
+#ifdef EZ_PERF
+static u32 shown_f = ~0u, shown_l = ~0u;       // what perf_note last drew
+#endif
 
 static int top_count(void) { return has_recent + has_self + (int)folder_total; }
 static int top_kind(int i, int *j)
@@ -112,6 +117,7 @@ static int is_dir(FILINFO *fi) { return fi->fattrib == AM_DIR || fi->fattrib == 
 // Reads the current folder: its subfolders, and whether it holds games.
 static void read_level(void)
 {
+	if (reading) { f_closedir(&dir); reading = 0; }
 	folder_total = 0;
 	has_self = 0;
 	if (f_opendir(&dir, br_path) == FR_OK) {
@@ -132,33 +138,98 @@ static void read_level(void)
 	loaded = 1;
 }
 
-// Reads the games of top item i into pFilename_buffer (or the recent list).
-static void read_games(int i)
+// Reads the games of top item i into pFilename_buffer (or the recent list),
+// a piece at a time: read_start opens the folder, read_step reads entries
+// until the frame's time is up, keeping them in name order as they come
+// (order[] holds their indices, each one put in its place by a binary
+// search), and puts the buffer itself in that order at the end. A big folder
+// on a cart takes the better part of a second to read; this way the menu
+// keeps answering meanwhile, and moving on drops the read.
+static u16 order[MAX_files];
+extern FM_FILE_FS pFilename_temp;
+
+static void read_start(int i)
 {
 	int j;
 	TCHAR p[MAX_path_len];
-	g_count = 0;
+	if (reading) { f_closedir(&dir); reading = 0; }
+	g_count = r_count = 0;
 	g_has_dirs = 0;
 	g_for = i;
 	if (top_kind(i, &j) == T_RECENT) {
 		g_count = get_count();
 	} else {
 		item_path(i, p);
-		if (f_opendir(&dir, p) == FR_OK) {
-			while (f_readdir(&dir, &fileinfo) == FR_OK && fileinfo.fname[0]) {
-				if (fileinfo.fname[0] == '.') continue;
-				if (is_dir(&fileinfo)) { g_has_dirs = 1; continue; }
-				if (Check_file_type(fileinfo.fname) == 0xff || g_count >= MAX_files) continue;
-				memcpy(pFilename_buffer[g_count].filename, fileinfo.fname, 100);
-				pFilename_buffer[g_count].filename[99] = 0;
-				pFilename_buffer[g_count++].filesize = fileinfo.fsize;
-			}
-			f_closedir(&dir);
-		}
-		Sort_file(g_count);
+		if (f_opendir(&dir, p) == FR_OK) { reading = 1; return; }
 	}
 	game_sel = last_game[i] < g_count ? last_game[i] : 0;
-	game_pos = game_sel << 8;
+	game_pos = game_sel << 8; game_vel = 0;
+}
+
+// Takes order[] into the buffer itself: position k gets entry order[k].
+static void read_finish(void)
+{
+	f_closedir(&dir);
+	reading = 0;
+	g_count = r_count;
+	for (int i = 0; i < g_count; i++) {
+		if (order[i] == i) continue;
+		memcpy(&pFilename_temp, &pFilename_buffer[i], sizeof(FM_FILE_FS));
+		int j = i;
+		while (1) {
+			int k = order[j];
+			order[j] = j;
+			if (k == i) { memcpy(&pFilename_buffer[j], &pFilename_temp, sizeof(FM_FILE_FS)); break; }
+			memcpy(&pFilename_buffer[j], &pFilename_buffer[k], sizeof(FM_FILE_FS));
+			j = k;
+		}
+	}
+	game_sel = last_game[g_for] < g_count ? last_game[g_for] : 0;
+	game_pos = game_sel << 8; game_vel = 0;
+}
+
+// order[lo..n) one place on, to make room at lo: from fast IWRAM, as ARM
+// (memmove from the cart copies these a byte at a time)
+static IWRAM_CODE ARM_CODE __attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
+void order_open(int lo, int n)
+{
+	for (int k = n; k > lo; k--) order[k] = order[k - 1];
+}
+
+// scanlines since VBlank began (line 160)
+static int since_vblank(void) { return ((*(vu16 *)0x04000006) + 68) % 228; }
+
+// Reads on while the frame has time left (until scanline `until` counted
+// from VBlank; 0: to the end). Returns 1 once the folder is read.
+static int read_step(int until)
+{
+	if (!reading) return 1;
+	do {
+		if (f_readdir(&dir, &fileinfo) != FR_OK || !fileinfo.fname[0]) { read_finish(); return 1; }
+		if (fileinfo.fname[0] == '.') continue;
+		if (is_dir(&fileinfo)) { g_has_dirs = 1; continue; }
+		if (Check_file_type(fileinfo.fname) == 0xff || r_count >= MAX_files) continue;
+		int n = r_count++;
+		memcpy(pFilename_buffer[n].filename, fileinfo.fname, 100);
+		pFilename_buffer[n].filename[99] = 0;
+		pFilename_buffer[n].filesize = fileinfo.fsize;
+		// its place among those read so far: after any equal name, as a stable sort
+		int lo = 0, hi = n;
+		const char *t = (const char *)pFilename_buffer[n].filename;
+		while (lo < hi) {
+			int mid = (lo + hi) >> 1;
+			if (strcmp((const char *)pFilename_buffer[order[mid]].filename, t) <= 0) lo = mid + 1; else hi = mid;
+		}
+		order_open(lo, n);
+		order[lo] = n;
+	} while (!until || since_vblank() < until);
+	return 0;
+}
+
+static void read_games(int i)
+{
+	read_start(i);
+	read_step(0);
 }
 
 void browse_reload(void) { loaded = 0; }
@@ -199,11 +270,11 @@ static void resume_last(void)
 		read_level();
 		return;
 	}
-	dir_sel = item; dir_pos = item << 8;
+	dir_sel = item; dir_pos = item << 8; dir_vel = 0;
 	read_games(item);
 	for (int i = 0; i < g_count; i++)
 		if (!strcmp((char *)pFilename_buffer[i].filename, file)) {
-			game_sel = i; game_pos = i << 8; last_game[item] = i;
+			game_sel = i; game_pos = i << 8; game_vel = 0; last_game[item] = i;
 			row = 1; dot = 16;                   // on the games, the square below
 			break;
 		}
@@ -222,6 +293,9 @@ static void draw_all(void)
 {
 	ui_bg(0, 0, UI_W, UI_H);
 	ui_present_all();
+#ifdef EZ_PERF
+	shown_f = shown_l = ~0u;
+#endif
 	draw_top();
 	ShowTime(SD_list, 0);
 }
@@ -231,7 +305,7 @@ static void draw_strips(int y0, int y1)
 	for (int y = y0; y < y1; y += UI_STRIP_H) {
 		ui_strip_begin(y, y1 - y);
 		rule_draw(FADE_Y, FADE_Y + FADE_H);
-		if (g_for == dir_sel && !g_count && ui_y0 < GAME_BASE + 4 && ui_y1 > GAME_BASE - 12)
+		if (g_for == dir_sel && !reading && !g_count && ui_y0 < GAME_BASE + 4 && ui_y1 > GAME_BASE - 12)
 			ui_label(UI_CX, GAME_BASE, recent_mode() ? gl_no_game_played : "No games", UI_MUTE, 1);
 		rule_line(LINE_Y, LINE_H);
 		rule_dot(DOT_ABOVE, 16 - dot);
@@ -288,7 +362,7 @@ static void pick_dir(int s)
 	if (s < 0) s = 0;
 	if (s > n - 1) s = n - 1;
 	if (s == dir_sel) return;
-	if (g_for == dir_sel && g_for >= 0 && g_for < MAX_folder + 2) last_game[g_for] = game_sel;
+	if (g_for == dir_sel && !reading && g_for >= 0 && g_for < MAX_folder + 2) last_game[g_for] = game_sel;
 	dir_sel = s;
 	g_wait = 6;              // read its games once the scale has stopped
 }
@@ -301,7 +375,7 @@ static void open_dir(int i)
 	item_path(i, p);
 	strcpy(br_path, p);
 	read_level();
-	dir_sel = 0; dir_pos = 0;
+	dir_sel = 0; dir_pos = 0; dir_vel = 0;
 	g_wait = 0;
 }
 
@@ -318,7 +392,7 @@ static void go_up(void)
 		int j = 0;
 		if (top_kind(i, &j) == T_DIR && strcmp((char *)pFolder[j].filename, from) == 0) { dir_sel = i; break; }
 	}
-	dir_pos = dir_sel << 8;
+	dir_pos = dir_sel << 8; dir_vel = 0;
 	g_wait = 0;
 }
 
@@ -343,7 +417,7 @@ static void delete_game(void)
 			int keep = game_sel;
 			read_games(g_for);
 			game_sel = keep < g_count ? keep : (g_count ? g_count - 1 : 0);
-			game_pos = game_sel << 8;
+			game_pos = game_sel << 8; game_vel = 0;
 			break;
 		}
 		if (k & KEY_B) break;
@@ -353,16 +427,31 @@ static void delete_game(void)
 // Presses are caught in the VBlank interrupt, so a frame that takes longer
 // to draw can't drop one.
 static volatile u16 k_down, k_up, k_now;
-#ifdef EZ_SIM
-// timing, read by sim/shot.c "peek": per part (1..7) count, total and
-// longest draw, in scanlines (228 a frame)
-volatile u32 sim_vbl, sim_t[8][3];
-// scanlines since the frame began (sim_vbl counts at the start of VBlank, line 160)
-#define SIM_NOW() (sim_vbl * 228 + ((*(vu16 *)0x04000006) + 68) % 228)
+#if defined(EZ_SIM) || defined(EZ_PERF)
+#define EZ_TIMING
+// timing, read by sim/perf.sh ("peek") and, in a PERF=1 build, shown at the
+// bottom of the screen: per part (1..7) count, total and longest draw, in
+// scanlines (228 a frame); sim_load the same for reading a folder's games
+volatile u32 sim_vbl, sim_t[8][3], sim_load[3];
+// scanlines since the frame began (sim_vbl counts at the start of VBlank,
+// line 160). Read twice if VBlank came between; and right at line 160 the
+// interrupt may not have counted yet (its flag still up in REG_IF).
+static u32 SIM_NOW(void)
+{
+	u32 v, l;
+	do { v = sim_vbl; l = ((*(vu16 *)0x04000006) + 68) % 228; } while (v != sim_vbl);
+	if (l < 114 && (*(vu16 *)0x04000202 & 1)) v++;
+	return v * 228 + l;
+}
+static void sim_count(volatile u32 *t, u32 d)
+{
+	t[0]++; t[1] += d;
+	if (d > t[2]) t[2] = d;
+}
 #endif
 static void key_irq(void)
 {
-#ifdef EZ_SIM
+#ifdef EZ_TIMING
 	sim_vbl++;
 #endif
 	u16 k = ~REG_KEYINPUT & 0x3FF;
@@ -385,32 +474,67 @@ static void keys_take(u16 *down, u16 *held, u16 *up)
 	REG_IME = 1;
 }
 
+#ifdef EZ_TIMING
+// PERF=1: the slowest frame of sliding and the slowest folder read, at the
+// bottom of the screen, to see on a cart whether it keeps up
+static void perf_note(void)
+{
+#ifdef EZ_PERF
+	u32 f = 0;
+	for (int p = 1; p < 8; p++) if (p != 3 && sim_t[p][2] > f) f = sim_t[p][2];   // 3: a whole redraw after a screen change
+	u32 l = sim_load[2];
+	if (f == shown_f && l == shown_l) return;
+	shown_f = f; shown_l = l;
+	char t[48];
+	sprintf(t, "FRAME %lu/228   FOLDER %lu MS", (unsigned long)f, (unsigned long)(l * 734 / 10000));
+	ui_bg(0, 136, UI_W, UI_H - 136);
+	ui_label(UI_CX, 152, t, UI_MUTE, 1);
+	ui_present(0, 136, UI_W, UI_H - 136);
+#endif
+}
+#endif
+
+// reading a folder stops at this scanline, counted from VBlank: a frame of
+// sliding takes at most 180 of 228, and a read only runs once it has stopped
+#define READ_UNTIL 222
+
 void browse(TCHAR *path, BrowsePick *pick)
 {
+#ifdef EZ_TIMING
+	u32 load_t0 = 0;
+#endif
 	if (!started) resume_last();
-	if (!loaded) { read_level(); if (dir_sel >= top_count()) dir_sel = 0; dir_pos = dir_sel << 8; }
+	if (!loaded) { read_level(); if (dir_sel >= top_count()) dir_sel = 0; dir_pos = dir_sel << 8; dir_vel = 0; }
 	if (top_count() && dir_sel == 0 && has_recent && top_count() > 1 && g_for < 0) {
-		dir_sel = 1; dir_pos = 1 << 8;          // start on the first folder, not on Recently played
+		dir_sel = 1; dir_pos = 1 << 8; dir_vel = 0;         // start on the first folder, not on Recently played
 	}
 	if (g_for != dir_sel && top_count()) read_games(dir_sel);
 	if (!g_count) row = 0;
 
-	int hold = 0, hold_dir = 0, l_used = 0, frame = 0, dirty = 1;
+	int hold = 0, hold_dir = 0, hold_acc = 0, l_used = 0, frame = 0, dirty = 1;
+	int fade_after = 1;                        // fade in once the scales are drawn (after Settings, or a game that wasn't one)
+	int games_fade = 0;                        // the games scale fading in: 16 dark .. 0
 	draw_all();
 	keys_on();
 
 	while (1) {
 		VBlankIntrWait();
+		if (games_fade > 0) { games_fade -= 2; ui_band_dim(GAMES_Y, BAND_Y + BAND_H, games_fade); }
 		u16 down, held, up;
 		keys_take(&down, &held, &up);
 
 		// settings
 		if ((down & KEY_START) && !(held & KEY_L)) {
+			if (reading) { f_closedir(&dir); reading = 0; g_for = -1; }
+			games_fade = 0;
+			ui_fade_out();                      // settings fades in once drawn
 			keys_off();
 			settings_screen();
 			keys_on();
+			ui_fade_out();
 			draw_all();
 			dirty = 1;
+			fade_after = 1;
 			continue;
 		}
 		if ((down & KEY_START) && (held & KEY_L)) {
@@ -423,16 +547,22 @@ void browse(TCHAR *path, BrowsePick *pick)
 		if ((down & KEY_UP) && row) row = 0;
 		if ((down & KEY_DOWN) && !row && g_for == dir_sel && g_count) row = 1;
 
-		// left/right, with hold to speed up
+		// left/right; held, after a pause it moves on at a speed that builds
+		// from 1/7 to 1/2 of an item a frame over two seconds, so the scale
+		// glides rather than stepping in beats
 		int move = 0;
 		if (down & (KEY_LEFT | KEY_RIGHT)) {
 			hold_dir = (down & KEY_LEFT) ? -1 : 1;
 			hold = 0;
+			hold_acc = 256 - 37;           // the first repeat comes at frame 17, as before
 			move = hold_dir;
 		} else if (hold_dir && (held & (hold_dir < 0 ? KEY_LEFT : KEY_RIGHT))) {
 			hold++;
-			int every = hold > 120 ? 2 : hold > 60 ? 4 : 7;
-			if (hold >= 17 && (hold - 17) % every == 0) move = hold_dir;
+			if (hold >= 17) {
+				int rate = 37 + (hold - 17) * 3 / 4;
+				hold_acc += rate > 128 ? 128 : rate;
+				if (hold_acc >= 256) { hold_acc -= 256; move = hold_dir; }
+			}
 		} else hold_dir = 0;
 		if (move) {
 			if (row) { int s = game_sel + move; if (s >= 0 && s < g_count) game_sel = s; }
@@ -462,12 +592,14 @@ void browse(TCHAR *path, BrowsePick *pick)
 				pick->clean = (held & KEY_SELECT) != 0;
 				pick->keyL = (held & KEY_L) != 0;
 				if (!pick->recent) item_path(g_for, path);
+				ui_fade_out();                  // the loading screen fades in
 				keys_off();
 				return;
 			}
 			if (row == 0 && top_count()) {
 				int j = 0;
-				if (g_for != dir_sel) read_games(dir_sel);
+				if (g_for != dir_sel) read_start(dir_sel);
+				read_step(0);
 				if (top_kind(dir_sel, &j) == T_DIR && g_has_dirs) { open_dir(dir_sel); draw_top(); ShowTime(SD_list, 0); }
 				else if (g_count) row = 1;
 			}
@@ -478,30 +610,43 @@ void browse(TCHAR *path, BrowsePick *pick)
 			else if (!at_root()) { go_up(); draw_top(); ShowTime(SD_list, 0); }
 		}
 
-		// the games follow the folder once it has stopped
+		// the games follow the folder once it has stopped (read a piece a frame,
+		// after drawing, below); moving on drops a read
+		if (reading && g_for != dir_sel) { f_closedir(&dir); reading = 0; g_for = -1; }
 		if (g_for != dir_sel) {
 			if (g_wait > 0) g_wait--;
-			if (g_wait <= 0 && (dir_pos >> 8) == dir_sel) { read_games(dir_sel); dirty = 1; }
+			if (g_wait <= 0 && (dir_pos >> 8) == dir_sel) {
+#ifdef EZ_TIMING
+				load_t0 = SIM_NOW();
+#endif
+				read_start(dir_sel);
+				if (!reading) { dirty = 1; if (g_count) { games_fade = 16; ui_band_dim(GAMES_Y, BAND_Y + BAND_H, 16); } }
+			}
 		}
 		if (!g_count) row = 0;
 
-		int part = rule_ease(&dir_pos, dir_sel) | rule_ease(&game_pos, game_sel) << 1;
+		int part = rule_spring(&dir_pos, &dir_vel, dir_sel) | rule_spring(&game_pos, &game_vel, game_sel) << 1;
 		int t = row ? 16 : 0;
 		if (dot != t) { dot += dot < t ? 1 : -1; part |= 4; }      // about 0.25 s from one to the other
 		// the arrows only move the scales and the square, drawn above as they move
 		if (dirty || (down & ~(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) part = 3;
-#ifdef EZ_SIM
+#ifdef EZ_TIMING
 		u32 t0 = SIM_NOW();
 #endif
 		if (part) draw_band(part);
-#ifdef EZ_SIM
-		if (part) {
-			u32 d = SIM_NOW() - t0;
-			sim_t[part][0]++; sim_t[part][1] += d;
-			if (d > sim_t[part][2]) sim_t[part][2] = d;
-		}
+		if (fade_after) { ui_fade_in(); fade_after = 0; }
+#ifdef EZ_TIMING
+		if (part) sim_count(sim_t[part], SIM_NOW() - t0);
+		if (frame % 30 == 0) perf_note();
 #endif
 		dirty = 0;
 		if (++frame % 30 == 0) ShowTime(SD_list, 0);
+		if (reading && read_step(READ_UNTIL)) {
+			dirty = 1;
+			if (g_count) { games_fade = 16; ui_band_dim(GAMES_Y, BAND_Y + BAND_H, 16); }
+#ifdef EZ_TIMING
+			sim_count(sim_load, SIM_NOW() - load_t0);
+#endif
+		}
 	}
 }

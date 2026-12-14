@@ -56,4 +56,12 @@ void ui_loading(const char *name, const char *status);
 extern const char *ui_loading_addons;
 void ui_progress(u32 done, u32 total, const char *label);   // the bar
 void ui_status(const char *msg);                            // the small line under it
+
+// Fades by the GBA's own dimming, a few frames each. ui_fade_out darkens the
+// screen and leaves it dark for the next screen to be drawn; ui_fade_in
+// brings it back (it does nothing unless the screen is dark).
+void ui_fade_out(void);
+void ui_fade_in(void);
+// Dims rows y0..y1 by level (0 .. 16 black; 0 turns it off). Call in VBlank.
+void ui_band_dim(int y0, int y1, int level);
 #endif

@@ -107,6 +107,20 @@ def main(out):
                 bmp = os.path.join(tmp, "art.bmp")
                 boxart(bmp, art[0], art[1], name[:-4])
                 mt("mcopy", "-i", img, bmp, "::/IMGS/%s/%s/%s.bmp" % (code[0], code[1], code))
+        # EZ_SIM_BIG=n (sim/perf.sh): a "Library" folder of n games, written in
+        # reverse order, to time reading and sorting a big folder
+        big = int(os.environ.get("EZ_SIM_BIG", "0"))
+        if big:
+            mt("mmd", "-i", img, "::/Library")
+            bd = os.path.join(tmp, "big")
+            os.mkdir(bd)
+            names = []
+            for i in reversed(range(big)):
+                n = os.path.join(bd, "Library Game %03d (Europe) (En,Fr,De).gba" % i)
+                open(n, "wb").write(b"\x01")
+                names.append(n)
+            for k in range(0, len(names), 50):
+                mt("mcopy", "-i", img, *names[k:k + 50], "::/Library/")
         rp = os.path.join(tmp, "recent.txt")
         open(rp, "w").write("".join(p + "\n" for p in RECENT))
         mt("mcopy", "-i", img, rp, "::/SAVER/Recently play.txt")
