@@ -4,6 +4,7 @@
 #   tools/build.sh de           → out/ezkernelnew.bin   (Omega Definitive Edition)
 #   tools/build.sh omega sim    → out/omega-preview.gba (emulators, fake SD card)
 #   tools/build.sh de sim       → out/de-preview.gba
+#   tools/build.sh omega perf   → out/perf/ezkernel.bin (shows its own timing at the bottom)
 # On the DE the upgrade file is the kernel padded with zeros to 1 MB, then
 # image.bin (UI pictures and the FPGA bitstreams) unchanged at 0x100000, as
 # EZ-FLASH's Link_kernel_image.exe makes it. On the original Omega it is the
@@ -16,7 +17,7 @@ export LIBGBA=${LIBGBA:-$DEVKITPRO/libgba}
 export PATH=$DEVKITARM/bin:$DEVKITPRO/tools/bin:$PATH
 mkdir -p "$ROOT/out"
 
-usage() { sed -n '3,6p' "$0" | sed 's/^# //'; exit 2; }
+usage() { sed -n '3,7p' "$0" | sed 's/^# //'; exit 2; }
 case "${1:-}" in
   omega) DIR=$ROOT/omega  TARGET=ezkernel    IMAGE=- ;;
   de)    DIR=$ROOT/kernel TARGET=ezkernelnew IMAGE=$ROOT/kernel/image.bin ;;
@@ -47,21 +48,27 @@ check_patch() {
 case "$CART" in omega) EWRAM_END=02040000 ;; de) EWRAM_END=02040268 ;; esac
 
 if [ "${2:-}" = sim ]; then
-  [ -f "$ROOT/out/sdcard.bin" ] && [ "$ROOT/out/sdcard.bin" -nt "$ROOT/sim/make-sdcard.py" ] ||
-    python3 "$ROOT/sim/make-sdcard.py" "$ROOT/out/sdcard.bin"
+  SD=${SDCARD:-$ROOT/out/sdcard.bin}          # sim/perf.sh passes its own, with a big folder
+  [ -f "$SD" ] && [ "$SD" -nt "$ROOT/sim/make-sdcard.py" ] || python3 "$ROOT/sim/make-sdcard.py" "$SD"
   make -s -C "$DIR" BUILD=build-sim SIM=1 TARGET=preview
   check_ewram "$DIR/preview.elf" $EWRAM_END
   check_patch "$DIR/preview.elf"
   python3 "$ROOT/sim/pack-preview.py" "$DIR/preview.gba" "$IMAGE" \
-    "$ROOT/out/sdcard.bin" "$ROOT/out/$CART-preview.gba"
+    "$SD" "$ROOT/out/$CART-preview.gba"
   exit 0
 fi
-[ -z "${2:-}" ] || usage
-
-make -s -C "$DIR" TARGET=$TARGET
+OUT=$ROOT/out
+if [ "${2:-}" = perf ] && [ "$CART" = omega ]; then
+  make -s -C "$DIR" BUILD=build-perf PERF=1 TARGET=perf
+  TARGET=perf OUT=$ROOT/out/perf; mkdir -p "$OUT"
+else
+  [ -z "${2:-}" ] || usage
+  make -s -C "$DIR" TARGET=$TARGET
+fi
 check_ewram "$DIR/$TARGET.elf" $EWRAM_END
 check_patch "$DIR/$TARGET.elf"
-python3 - "$DIR/$TARGET.gba" "$IMAGE" "$ROOT/out/$TARGET.bin" <<'PY'
+NAME=$TARGET; [ "$TARGET" = perf ] && NAME=ezkernel
+python3 - "$DIR/$TARGET.gba" "$IMAGE" "$OUT/$NAME.bin" <<'PY'
 import sys
 gba, img, out = sys.argv[1:]
 k = bytearray(open(gba, 'rb').read())

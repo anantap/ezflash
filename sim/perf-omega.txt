@@ -1,6 +1,23 @@
-# sim/perf.sh: slides the games, the folders, and taps, timing each redraw
+# sim/perf.sh: slides the games, the folders, and taps, timing each redraw;
+# first opens Library (400 games, on perf.sh's card) to time reading a big folder
 wait 200
-peek SIM_T 24
+press RIGHT
+wait 20
+press RIGHT
+wait 20
+press RIGHT
+wait 20
+press RIGHT
+wait 200
+peek SIM_LOAD 3
+press LEFT
+wait 20
+press LEFT
+wait 20
+press LEFT
+wait 20
+press LEFT
+wait 200
 # games: down to the games, hold right
 press DOWN
 wait 30
