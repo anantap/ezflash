@@ -129,7 +129,7 @@ static int in_strip(int base)
 	return top < ui_y1 && top + UI_NAME->height > ui_y0;
 }
 
-void rule_draw(int fy0, int fy1)
+FAST void rule_draw(int fy0, int fy1)
 {
 	for (int k = 0; k < 2; k++) {
 		if (!sc[k].on) continue;

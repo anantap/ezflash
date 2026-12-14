@@ -56,9 +56,12 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   per-game cheat picker, and choosing a save type by hand. The stock code for
   them is still there; a save type set in a game's `.mde` file still counts.
 - Each frame of sliding is drawn a few rows at a time in the GBA's fast
-  internal RAM and copied to the screen; in the emulator, at a real cart's
-  memory timings, one scale redraws in about 15 ms, under a frame. Presses are
-  caught in the VBlank interrupt, so a slower frame can't drop one.
+  internal RAM and copied to the screen, top to bottom ahead of the LCD, so
+  nothing tears. The text code runs from that RAM too. In the emulator, at a
+  real cart's memory timings, a frame of sliding takes at most 180 of the 228
+  scanlines a frame has (games; folders 154), so it stays at 60 fps. Moving
+  between the scales redraws only the blue squares. Presses are caught in the
+  VBlank interrupt, so a slower frame can't drop one. `sim/perf.sh` measures it.
 
 ### In-game menu
 

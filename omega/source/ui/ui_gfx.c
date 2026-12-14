@@ -141,6 +141,14 @@ void ui_icon(const char *const *rows, int x, int y, u16 c)
 
 // ---- text --------------------------------------------------------------
 
+// one pixel of cover a (0..15) in c
+static inline __attribute__((always_inline)) void px(u16 *p, u32 a, u16 c)
+{
+	if (!a) return;
+	if (a == 15) { *p = c; return; }
+	*p = mix(*p, c, a + (a >> 3));            // 1..14 to 1..15 of 16
+}
+
 static FAST __attribute__((noinline)) void glyph(const UiFont *f, const UiGlyph *g, int x, int y, u16 c, int cx0, int cx1)
 {
 	const u8 *b = f->bits + g->off;
@@ -151,17 +159,19 @@ static FAST __attribute__((noinline)) void glyph(const UiFont *f, const UiGlyph 
 	if (i1 > g->w) i1 = g->w;
 	if (j0 < 0) j0 = 0;
 	if (j1 > g->h) j1 = g->h;
+	// a byte holds two pixels, low nibble first: read it once for both
 	for (int j = j0; j < j1; j++) {
 		u16 *row = ui_buf + (gy + j) * UI_W + gx;
 		const u8 *br = b + j * stride;
-		for (int i = i0; i < i1; i++) {
+		int i = i0;
+		if (i & 1) { px(row + i, br[i >> 1] >> 4, c); i++; }
+		for (; i + 1 < i1; i += 2) {
 			u32 byte = br[i >> 1];
-			if (!byte) { i |= 1; continue; }        // both pixels of this byte clear
-			int a = (byte >> ((i & 1) << 2)) & 15;
-			if (!a) continue;
-			a += a >> 3;                           // 0..15 → 0..16
-			row[i] = a == 16 ? c : mix(row[i], c, a);
+			if (!byte) continue;
+			px(row + i, byte & 15, c);
+			px(row + i + 1, byte >> 4, c);
 		}
+		if (i < i1) px(row + i, br[i >> 1] & 15, c);
 	}
 }
 
@@ -183,7 +193,7 @@ static void hz(const unsigned char *s, int x, int y, u16 c, int cx0, int cx1)
 	}
 }
 
-static int char_adv(const UiFont *f, const unsigned char *s, int *len)
+static inline __attribute__((always_inline)) int char_adv(const UiFont *f, const unsigned char *s, int *len)
 {
 	if (s[0] >= 0x80 && s[1]) { *len = 2; return 12; }
 	*len = 1;
@@ -193,7 +203,8 @@ static int char_adv(const UiFont *f, const unsigned char *s, int *len)
 	return f->g[ch - f->first].adv;
 }
 
-int ui_text_clip(const UiFont *f, int x, int y, const char *str, u16 c, int cx0, int cx1)
+// Text runs every frame of the slide rule: in IWRAM, as ARM code
+FAST int ui_text_clip(const UiFont *f, int x, int y, const char *str, u16 c, int cx0, int cx1)
 {
 	const unsigned char *s = (const unsigned char *)str;
 	int x0 = x;
@@ -221,7 +232,7 @@ int ui_text(const UiFont *f, int x, int y, const char *s, u16 c)
 	return ui_text_clip(f, x, y, s, c, 0, UI_W);
 }
 
-int ui_text_width(const UiFont *f, const char *str)
+FAST int ui_text_width(const UiFont *f, const char *str)
 {
 	const unsigned char *s = (const unsigned char *)str;
 	int w = 0, len;
@@ -229,7 +240,7 @@ int ui_text_width(const UiFont *f, const char *str)
 	return w;
 }
 
-int ui_text_fit(const UiFont *f, int x, int y, int w, const char *str, u16 c)
+FAST int ui_text_fit(const UiFont *f, int x, int y, int w, const char *str, u16 c)
 {
 	int full = ui_text_width(f, str);
 	if (full <= w) return ui_text(f, x, y, str, c);

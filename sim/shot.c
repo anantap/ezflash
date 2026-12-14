@@ -1,7 +1,7 @@
 // Runs a ROM headless in mGBA, drives the buttons from a script and saves
 // screenshots. Linux, needs libmgba-dev.
 //   shot ROM SCRIPT OUTDIR
-// Script lines:  wait FRAMES | press KEY [FRAMES] | hold KEY | release | shot NAME
+// Script lines:  wait FRAMES | peek ADDR N (hex address, N words to stderr) | press KEY [FRAMES] | hold KEY | release | shot NAME
 //                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
 // Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM.
 // Keys: A B SELECT START RIGHT LEFT UP DOWN R L (hold combines: hold L+START)
@@ -62,9 +62,23 @@ int main(int argc, char **argv) {
 			struct ARMCore *cpu = core->cpu;
 			char path[512]; snprintf(path, sizeof path, "%s/profile.bin", argv[3]);
 			FILE *f = fopen(path, "wb");
-			for (int i = 0; i < n; i++) { uint32_t pc = cpu->gprs[ARM_PC]; fwrite(&pc, 4, 1, f); core->step(core); }
-			fclose(f);
+			snprintf(path, sizeof path, "%s/cycles.bin", argv[3]);
+			FILE *fc = fopen(path, "wb");    // the cycles each instruction took, for profile.py
+			for (int i = 0; i < n; i++) {
+				uint32_t pc = cpu->gprs[ARM_PC]; int32_t c0 = cpu->cycles;
+				fwrite(&pc, 4, 1, f); core->step(core);
+				int32_t d = cpu->cycles - c0; uint16_t dc = d > 0 && d < 65536 ? d : 0;
+				fwrite(&dc, 2, 1, fc);
+			}
+			fclose(f); fclose(fc);
 			core->setKeys(core, held);
+		}
+		else if (!strcmp(cmd, "peek")) {
+			// peek ADDR N: print N words from ADDR (hex)
+			uint32_t a = strtoul(arg, 0, 16);
+			fprintf(stderr, "peek %08x:", a);
+			for (int i = 0; i < (n ? n : 1); i++) fprintf(stderr, " %u", core->rawRead32(core, a + 4 * i, -1));
+			fprintf(stderr, "\n");
 		}
 		else if (!strcmp(cmd, "hold")) { held = keymask(arg); core->setKeys(core, held); }
 		else if (!strcmp(cmd, "release")) { held = 0; core->setKeys(core, 0); }

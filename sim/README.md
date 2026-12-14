@@ -20,6 +20,11 @@ sim/shots.sh omega         # plays sim/tour-omega.txt headless → out/shots/*.p
 sim/shots.sh de            # the DE: sim/tour.txt
 ```
 
+`sim/perf.sh` times the slide rule's redraws in scanlines (228 a frame), from
+counters the `SIM=1` build keeps in `browse.c`. `shot`'s `profile` command
+records where the instructions and cycles go; `sim/profile.py` sums them by
+function.
+
 `shots.sh` needs `libmgba-dev` and ImageMagick (Linux).
 
 ## The in-game menu

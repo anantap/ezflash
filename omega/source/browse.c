@@ -180,15 +180,8 @@ static void draw_all(void)
 	ShowTime(SD_list, 0);
 }
 
-// part: 1 redraws the folder half, 2 the games half
-static void draw_band(int part)
+static void draw_strips(int y0, int y1)
 {
-	RuleScale top = { top_count(), dir_sel, dir_pos, top_name };
-	RuleScale low = { g_count, game_sel, game_pos, game_name };
-	int games = g_for == dir_sel && g_count;
-	if (part & 1) rule_layout(0, &top, DIR_BASE, DIR_TICKS, 1);
-	if (part & 2) rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
-	int y0 = part & 1 ? BAND_Y : BAND_MID, y1 = part & 2 ? BAND_Y + BAND_H : BAND_MID;
 	for (int y = y0; y < y1; y += UI_STRIP_H) {
 		ui_strip_begin(y, y1 - y);
 		rule_draw(FADE_Y, FADE_Y + FADE_H);
@@ -199,6 +192,23 @@ static void draw_band(int part)
 		rule_dot(DOT_BELOW, dot);
 		ui_strip_end();
 	}
+}
+
+// part: 1 redraws the folder half, 2 the games half, 4 only the strips with
+// the blue squares (while one fades into the other)
+static void draw_band(int part)
+{
+	RuleScale top = { top_count(), dir_sel, dir_pos, top_name };
+	RuleScale low = { g_count, game_sel, game_pos, game_name };
+	int games = g_for == dir_sel && g_count;
+	if (part & 1) rule_layout(0, &top, DIR_BASE, DIR_TICKS, 1);
+	if (part & 2) rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
+	if (part & 3) {
+		int y0 = part & 1 ? BAND_Y : BAND_MID, y1 = part & 2 ? BAND_Y + BAND_H : BAND_MID;
+		draw_strips(y0, y1);
+	}
+	if ((part & 5) == 4) draw_strips(DOT_ABOVE & ~7, (DOT_ABOVE & ~7) + UI_STRIP_H);
+	if ((part & 6) == 4) draw_strips(DOT_BELOW & ~7, (DOT_BELOW & ~7) + UI_STRIP_H);
 }
 
 // ---- input -------------------------------------------------------------------------
@@ -297,8 +307,18 @@ static void delete_game(void)
 // Presses are caught in the VBlank interrupt, so a frame that takes longer
 // to draw can't drop one.
 static volatile u16 k_down, k_up, k_now;
+#ifdef EZ_SIM
+// timing, read by sim/shot.c "peek": per part (1..7) count, total and
+// longest draw, in scanlines (228 a frame)
+volatile u32 sim_vbl, sim_t[8][3];
+// scanlines since the frame began (sim_vbl counts at the start of VBlank, line 160)
+#define SIM_NOW() (sim_vbl * 228 + ((*(vu16 *)0x04000006) + 68) % 228)
+#endif
 static void key_irq(void)
 {
+#ifdef EZ_SIM
+	sim_vbl++;
+#endif
 	u16 k = ~REG_KEYINPUT & 0x3FF;
 	k_down |= k & ~k_now;
 	k_up |= k_now & ~k;
@@ -420,9 +440,20 @@ void browse(TCHAR *path, BrowsePick *pick)
 
 		int part = rule_ease(&dir_pos, dir_sel) | rule_ease(&game_pos, game_sel) << 1;
 		int t = row ? 16 : 0;
-		if (dot != t) { dot += dot < t ? 1 : -1; part = 3; }       // about 0.25 s from one to the other
-		if (dirty || down || up) part = 3;
+		if (dot != t) { dot += dot < t ? 1 : -1; part |= 4; }      // about 0.25 s from one to the other
+		// the arrows only move the scales and the square, drawn above as they move
+		if (dirty || (down & ~(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) part = 3;
+#ifdef EZ_SIM
+		u32 t0 = SIM_NOW();
+#endif
 		if (part) draw_band(part);
+#ifdef EZ_SIM
+		if (part) {
+			u32 d = SIM_NOW() - t0;
+			sim_t[part][0]++; sim_t[part][1] += d;
+			if (d > sim_t[part][2]) sim_t[part][2] = d;
+		}
+#endif
 		dirty = 0;
 		if (++frame % 30 == 0) ShowTime(SD_list, 0);
 	}
