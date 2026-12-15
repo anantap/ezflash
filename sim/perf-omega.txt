@@ -1,9 +1,11 @@
 # sim/perf.sh: slides the games, the folders, and taps, timing each redraw;
 # first opens Library (400 games, on perf.sh's card) to time reading a big folder
 wait 200
-# it opens on the game played last: up to the folders first
+# it opens on Recently played: up to the folders, and on to SD first
 press UP
 wait 20
+press RIGHT
+wait 60
 press RIGHT
 wait 20
 press RIGHT

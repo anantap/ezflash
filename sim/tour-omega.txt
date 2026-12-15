@@ -1,6 +1,13 @@
 # The slide-rule browser: folders on top, games below.
 wait 300
 shot 01-browse
+# it opens on Recently played: over to the card's own games, to its first game
+press UP
+wait 20
+press RIGHT
+wait 60
+press DOWN
+wait 20
 press DOWN
 wait 20
 shot 02-games
