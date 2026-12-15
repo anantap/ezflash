@@ -71,6 +71,7 @@ u8 dwName;
 
 u16 gl_reset_on;
 u16 gl_rts_on;
+u16 gl_resume;			// SELECT in the browser: load the save state once the game runs
 u16 gl_sleep_on;
 u16 gl_cheat_on;
 
@@ -836,6 +837,7 @@ re_showfile:
 	BrowsePick pick;
 	browse(currentpath, &pick);       // the slide rule, until a game is chosen
 	key_L = pick.keyL;
+	gl_resume = 0;
 
 	TCHAR *pfilename;
 	if (!pick.recent) {
@@ -889,7 +891,8 @@ re_showfile:
 	MENU_line = addons[0] ? 1 : 0;
 	if (addons[0]) addons[strlen(addons) - 2] = 0;
 	else strcpy(addons, pick.clean ? "No add-ons, this time" : "No add-ons");
-	ui_loading_addons = addons;
+	gl_resume = pick.resume && !is_EMU && gl_rts_on == 1;
+	ui_loading_addons = gl_resume ? "From its save state" : addons;
 	ui_loading(pfilename, gl_Loading);
 		ui_cur_page = 0xFF;
 
@@ -1141,6 +1144,12 @@ re_showfile:
 							error_num = 6;
 							Show_error_num(error_num);
 							goto re_showfile;
+						}
+						if(gl_resume)	// the mark resume_wait in gba_rts_patch.s looks for, once
+						{
+							SetRampage(0xA0);
+							*(vu8*)(SRAMSaver+0xFFE0) = 'R';
+							SetRampage(0x0);
 						}
 					}		
 						

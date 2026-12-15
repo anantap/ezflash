@@ -39,6 +39,7 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 | Left / right | Slide; hold to go faster |
 | L / R | Back / on to the next first letter |
 | A | Open the folder, or play with the add-ons switched on in Settings |
+| SELECT | Resume the game from its save state |
 | SELECT + A | Play once without any add-ons |
 | B | Back to the folders, then up a folder |
 | START | Settings: A or START on **Save** keeps changes, B leaves without them |
@@ -54,6 +55,14 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   else at the space nearest the middle.
 - It opens on Recently played, on the game played last, so A carries on with it
   (also after **Quit to menu** in a game, which restarts the kernel).
+- The bottom line says what START does, and SELECT when the game on the line
+  has a save state. The clock is gone; it is still set in Settings, for games
+  that use it.
+- **SELECT** resumes: the game starts as always, and once its sound timer runs
+  (5 seconds at most) the in-game menu's code loads the state, once. A state
+  doesn't hold how that timer is set, so loading at power-on would cost the
+  sound. GBA games only, with Save state on. The kernel marks the state for it
+  in the cart's SRAM; `sim/ingame/state.sh` tests the rest in mGBA.
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
   game clock, the in-game add-ons (quit to menu, save state, sleep, patch engine), the
   sleep and menu key combinations, the buttons, and the version.
@@ -66,8 +75,9 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   internal RAM and copied to the screen, top to bottom ahead of the LCD, so
   nothing tears. The text code runs from that RAM too. In the emulator, at a
   real cart's memory timings, a frame of sliding takes at most 186 of the 228
-  scanlines a frame has (games; folders 123), so it stays at 60 fps. Moving
-  between the scales redraws only the blue squares. Presses are caught in the
+  scanlines a frame has (games; folders 123), so it stays at 60 fps. Each
+  frame starts as soon as the LCD has passed the scales, so it is drawn before
+  the LCD comes by again. Moving between the scales redraws only the blue squares. Presses are caught in the
   VBlank interrupt, so a slower frame can't drop one. `sim/perf.sh` measures it.
 - Sliding eases on a spring (a soft start, no snap at the end), and holding
   left or right glides at a speed that builds up instead of stepping in beats.
@@ -82,15 +92,22 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 
 ### In-game menu
 
-| Menu keys, in a game | With cheats | Save state off |
+| Menu keys, in a game | After Save state | With cheats, Save state off |
 |---|---|---|
-| ![](docs/omega/20-ingame-menu.png) | ![](docs/omega/21-ingame-cheats.png) | ![](docs/omega/22-ingame-save-off.png) |
+| ![](docs/omega/20-ingame-menu.png) | ![](docs/omega/21-ingame-saved.png) | ![](docs/omega/22-ingame-cheats.png) |
 
 The menu that opens over a game (the menu keys from Settings) is drawn in the
 same style: "Paused", the rows in Geist, the blue square on the row you're on.
-Up / down choose (they wrap), A does it, B goes back to the game.
+Up / down choose (they wrap), A does it. It opens on **Return to game**, so A,
+like B, goes back.
 **Cheats** only shows when the game has cheats, and A switches it On or Off.
 
+- **Save state** says Saving, then Saved, and the menu stays open. The screen
+  goes dark for a moment near the end, while the game's picture is saved. With
+  Save state off in Settings its row says Off.
+- **Load state** fades out, loads in the dark and fades the game in; the stock
+  menu showed the game's graphics as noise meanwhile. The quick load keys blank
+  the screen to the game's background colour.
 - **Quit to menu** (the stock kernel's "Reset") ends the game and goes back to
   the browser, on that game: it switches the cart back to the kernel and
   restarts. What the game saved itself is already on the card, in its `.sav`.
@@ -98,8 +115,8 @@ Up / down choose (they wrap), A does it, B goes back to the game.
   eighth of a second each, with the GBA's own brightness fade). The screen
   stays black while the menu keeps and restores the game's picture; the stock
   menu showed the game's graphics as coloured noise meanwhile.
-- Only its drawing, names and that order changed. Quitting, save and load are EZ-FLASH's
-  own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
+- Its drawing, names and order are new, and that saving comes back to the menu.
+  What is saved and loaded, and where, is EZ-FLASH's own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
   kernel copies onto the end of each game, in 4 KB it keeps free there. The
   words are prerendered letters in 4 shades (`tools/make-ingame-art.py`), and
   `tools/build.sh` stops if the menu outgrows those 4 KB.
@@ -109,9 +126,9 @@ Up / down choose (they wrap), A does it, B goes back to the game.
   kernel: one key combination saves and another loads (L + R + SELECT and
   L + R + START unless changed). Settings then calls the two rows under Keys
   Quick save and Quick load instead of Sleep keys and Menu keys.
-- Tested in mGBA with a stand-in game (`sim/ingame/`): drawing, moving, B back
-  to the game, Cheats On / Off and the "Save state is off" line. Saving,
-  loading and quitting jump into the game or the cart itself and need a real cart to test.
+- Tested in mGBA with stand-in games (`sim/ingame/`): drawing, moving, going
+  back, Cheats, and with the Omega's SRAM pages imitated, saving and loading
+  (`sim/ingame/state.sh`). Quitting restarts the cart and needs a real one.
 
 The earlier MinUI-style look for this cart is in the git history, up to commit
 `c5e03a7`.

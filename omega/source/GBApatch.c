@@ -463,6 +463,7 @@ void Patch_RTS_Cheat(u32 *Data)
 	//rts switch
 	u32 rts_switch_offset = (u8*)RTS_switch - p_patch_start;
 	*(vu32*)(patchbuffer+rts_switch_offset) = gl_rts_on;
+	*(vu32*)(patchbuffer+((u8*)RTS_resume - p_patch_start)) = gl_resume;
 
 	//cheat
 	u8*p_no_cheat_end =  (u8*)no_CHEAT_end;
@@ -530,6 +531,7 @@ void Patch_RTS_only(u32 *Data)
   
   *(vu32*)(patchbuffer+RTS_only_SAVE_key_offset) = RTS_only_SAVE_key_val&0x3FF;
   *(vu32*)(patchbuffer+RTS_only_LOAD_key_offset) = RTS_only_LOAD_key_val&0x3FF;	
+  *(vu32*)(patchbuffer+((u8*)RTS_only_resume - p_patch_start)) = gl_resume;
 
 	u32 copysize = p_patch_end - p_patch_start ;
 	

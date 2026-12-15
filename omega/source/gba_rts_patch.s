@@ -7,9 +7,11 @@
 	.global  RTS_Return_address_L
 	.global  RTS_Sleep_key
 	.global  RTS_Reset_key
-	.global  ingamemenu_now		@; for the test ROM in sim/ingame
+	.global  ingamemenu_now		@; for the test ROMs in sim/ingame
+	.global  RTS_irq			@; the same
 	@;.global  RTS_Wakeup_key
 	.global	 RTS_switch
+	.global	 RTS_resume
 	.global	 Cheat_count
 	.global	 CHEAT
 	.global  no_CHEAT_end
@@ -151,9 +153,48 @@ cheat_loop:
 cheat_loop_end:
 	ldmfd   SP!, {r4-r6}
 nocheat:
+	ldr		r2,RTS_resume
+	cmp		r2,#0
+	bne		resume_wait
+resume_no:
 	ldr 		pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine									
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+@; Resume (SELECT in the browser): the kernel sets RTS_resume, and a mark in the
+@; save state itself. The game starts as always, until its sound timer runs (a
+@; state can't hold how that is set) or 5 seconds at most; then the state loads.
+@; The mark goes first, so it loads once, also after a reset inside the game.
+resume_wait:
+	ldr		r1,[r0,#-0x1C]		@; frames so far, at 0x3007FE4; below 0: done
+	adds	r1,r1,#1
+	bmi		resume_no
+	str		r1,[r0,#-0x1C]
+	cmp		r1,#30
+	blt		resume_no
+	add		r12,r0,#0x100
+	ldrh	r2,[r12,#2]			@; timers 0 and 1
+	ldrh	r3,[r12,#6]
+	orr		r2,r2,r3
+	tst		r2,#0x80
+	cmpeq	r1,#0x130
+	blt		resume_no
+	mov		r1,#0x80000000
+	str		r1,[r0,#-0x1C]
+	stmfd	sp!,{r0,lr}
+	mov		r0,#0xA0
+	bl		SetRampage
+	ldr		r2,=0x0E00FFE0
+	ldrb	r3,[r2]
+	strb	r0,[r2]
+	cmp		r3,#'R'
+	beq		call_Load
+	mov		r0,#0
+	bl		SetRampage
+	ldmfd	sp!,{r0,lr}
+	b		resume_no
+	.ltorg
+RTS_resume:
+	.word 0
 reset_now:
 	adr r1,reset_code
 	adr r3,reset_end
@@ -534,12 +575,13 @@ loopbak:
 	strh 	r3,[r7,#0x24]		
 	str 	r3,[r7,#0x28]	@;BG2X/Y
 	str 	r3,[r7,#0x2c]	
+@; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
+	mov		r11,#0				@; the row the square is on: Return to game
+	mov		r10,#0				@; what Save state says on the right: nothing yet
+igm_show:						@; from a dark screen with its layers off
+	bl		igm_draw
 	ldr  	r6,=0x403 		@;MODE_3 | BG2_ENABLE
 	strh 	r6,[r7]	
-
-@; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
-	mov		r11,#0				@; the row the square is on
-	bl		igm_draw
 	mov		r0,#16				@; the menu fades in
 	mvn		r1,#1
 	bl		igm_fade
@@ -577,20 +619,21 @@ pressdown:
 	beq		A_pressed
 	ldr		r1,=0x3FD		@;B 
 	cmp		r12,r1
-	moveq	r11,#5
 	beq		b_pressed_quit
 	b		waitSeletc
 A_pressed:	
-	cmp		r11,#0 
+	cmp		r11,#1
+	blt		b_pressed_quit		@; Return to game
 	beq		reset_now	
-	cmp		r11,#1	
-	beq		call_Save
-	cmp		r11,#2
-	beq		call_Load
-	bl		igm_cheat_on		@; Cheats: switch them the other way
+	cmp		r11,#4
+	beq		call_Cheat
+	adrl	r0,RTS_switch		@; Save state is off: neither does anything
+	ldr		r0,[r0]
 	cmp		r0,#1
-	beq		call_CheatOFF
-	b		call_CheatON
+	bne		waitSeletc
+	cmp		r11,#2
+	bne		call_Load
+	b		call_Save
 	.ltorg
 	@;-------------------------------------
 @;ingamemenu_exit:
@@ -650,11 +693,9 @@ save_exit:
 	ldmfd	sp!,{r0-r12,PC}
 	.ltorg		
 	@;===================================================	
-call_Save:	
-	adrl	r7,RTS_switch
-	ldr		r7,[r7]
-	cmp 	r7,#1
-	bne 	errorRTS
+call_Save:						@; and back to the menu, which then says Saved
+	adrl	r10,w_saving
+	bl		igm_draw
 	
 	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
 	mov		r8,#0x40   @; 0x40 0x50 0x60 0x70
@@ -686,11 +727,15 @@ wram_2000000:
 	bl 	WriteSram
 	
 	@;06000000-06017FFF   VRAM - Video RAM          (96 KBytes)
-	ldmfd	sp!,{r6}
-	ldr		r7,=0x4000000
-	bl 		restore_LCD			@; puts Displaly Control back too
-	mov		r1,r6,lsr #16		@; and BLDCNT (BLDY is 0 since the menu faded in)
-	strh	r1,[r7,#0x50]
+	@; its picture has to be back in VRAM for this: the screen goes dark meanwhile
+	mov		r0,#0
+	mov		r1,#2
+	bl		igm_fade
+	mov		r7,#0x4000000
+	ldr		r6,[sp]				@; the Displaly Control of the game, and BLDCNT
+	bl 		restore_LCD
+	bic		r1,r6,#0x1F00		@; layers off: see-through sprites ignore the dark
+	strh	r1,[r7]
 		
 	mov 	r0,#0x90
 	bl 		SetRampage	
@@ -738,6 +783,13 @@ wram_2000000:
 	mov r1,#0x4000000
 	mov r2,#0x60					@;0x0-0x60
 	bl 	WriteSram
+	ldr		r6,[sp]				@; two of these the menu has changed: the own of the game
+	mov		r1,r6,lsr #8		@; (layers: the top half of Displaly Control)
+	strb	r1,[r0,#-0x5F]
+	mov		r1,r6,lsr #16		@; BLDCNT
+	strb	r1,[r0,#-0x10]
+	mov		r1,r6,lsr #24
+	strb	r1,[r0,#-0xF]
 	
 	ldr 	r0,=0x0E009060
 	adrl 	r1, spend_0x80
@@ -759,40 +811,18 @@ wram_2000000:
 	mov r2,#0x10
 	bl 	WriteSram	
 		
-	mov r7,#0x50000
-delay_loop:
-	cmp			r7,#0
-	beq			save_exit	
-	nop
-	sub 		r7,#0x01
-	b				delay_loop
-	
-	b save_exit	
+	mov		r7,#0x4000000		@; the copy of the picture is still kept: to the menu again
+	adrl	r10,w_saved
+	b		igm_show
 	@;===================================================		
 	@;===================================================	
-call_Load:
-	@;check 	;FLAG	
-	mov 	r0,#0xA0
-	bl 		SetRampage
-	ldr 	r0,=0x0E00FFF0
-	adrl 	r1, spend_0x80  @;temp buff
-	ldr 	r1,[r1]
-	mov 	r2,#0x10
-	bl 		ReadSram	
-	
-	adrl 	r1,S_RTS_FLAG	
-	adrl 	r2, spend_0x80 @;temp buff
-	ldr 	r2,[r2]
-	mov 	r3,#0
-loop_check:
-	ldr 	r4,[r1],#4
-	ldr 	r5,[r2],#4
-	cmp 	r4,r5
-	@;bne errorRTS
-	add 	r3,#1
-	cmp 	r3,#4
-	bne 	loop_check
-	
+call_Load:						@; in the dark: the game writes over the menu in VRAM
+	mov		r0,#0				@; the menu fades out
+	mov		r1,#2
+	bl		igm_fade
+	mov		r7,#0x4000000
+	mov		r1,#3				@; layers off
+	strh	r1,[r7]
 	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
 	mov		r8,#0x40   @; 0x40 0x50 0x60 0x70
 	mov   r9,#0x2000000
@@ -857,6 +887,12 @@ register_list_loop:
 	bl  restore2_IO
 	b 	register_list_loop
 register_list_end:
+	mov		r0,#16				@; the game fades in, before its sound starts again
+	mvn		r1,#1
+	bl		igm_fade
+	add		r0,r10,#0x50		@; its own BLDCNT
+	add		r1,r11,#0x50
+	bl		restore2_IO
 
 	@;mov r10,#0x4000000
 	LDR r11,=0x0E008500		
@@ -922,49 +958,17 @@ spin3_load:
 	ldr 	pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine		
 
 	@;===================================================	
-errorRTS:						@; Save state is off: say so under the list
-	adrl	r0,w_rts_off
-	ldrh	r1,[r0]
-	rsb		r1,r1,#240
-	mov		r1,r1,lsr #1
-	mov		r2,#(144-IGM_BASE)
-	adrl	r3,c_mute
-	bl		igm_word
-enderror:	
-waitB:
-	ldr		r0,=0x3FF		@;No key press
-	ldr		r8,=0x4000130
-	ldrh	r9,[r8]
-	cmp		r9,r0
-	beq		waitB	
-pressB:
-	mov		r12,r9
-	ldrh	r9,[r8]
-	cmp		r9,r0
-	bne		pressB
-	
-	ldr		r0,=0x3FD		;@B 
-	cmp		r12,r0
-	moveq	r11,#5
-	beq		b_pressed_quit
-	b		waitB
-
-	
-	
 	@;===================================================		
-call_CheatON:
-	mov r3,#1
-set_Cheat:
-	ADR r2,CheatONOFF
-	ldr	r2,[r2]
-	str r3,[r2]
-	b b_pressed_quit
-	@;===================================================		
-call_CheatOFF:
-	mov r3,#0
-	b   set_Cheat
+call_Cheat:						@; switch them the other way, and stay in the menu
+	adr		r2,CheatONOFF
+	ldr		r2,[r2]
+	ldr		r3,[r2]
+	cmp		r3,#1
+	moveq	r3,#0
+	movne	r3,#1
+	str		r3,[r2]
+	b		begin_show
 
-	
 	.ltorg	
 	@;--------------
 CheatONOFF:	
@@ -998,20 +1002,14 @@ igm_fade:
 	bls		1b
 	bx		lr
 
-@; r0 = rows: Quit to menu, Save state, Load state, and Cheats when the game has any
+@; r0 = rows: Return to game, Quit to menu, Save state, Load state, and Cheats
+@; when the game has any
 igm_count:
 	adrl	r0,Cheat_count
 	ldr		r0,[r0]
 	cmp		r0,#0
-	movne	r0,#4
-	moveq	r0,#3
-	bx		lr
-
-@; r0 = 1 while cheats run
-igm_cheat_on:
-	adrl	r0,CheatONOFF
-	ldr		r0,[r0]
-	ldr		r0,[r0]
+	movne	r0,#5
+	moveq	r0,#4
 	bx		lr
 
 @; fills r2 x r3 pixels at r0, r1 with r12
@@ -1079,9 +1077,9 @@ igm_word:
 	bne		2b
 	b		1b
 
-@; the whole menu, with the square on row r11
+@; the whole menu, with the square on row r11 and word r10 (0: none) beside Save state
 igm_draw:
-	stmfd	sp!,{r4-r10,lr}
+	stmfd	sp!,{r4-r7,lr}
 	bl		clean_screen
 	adrl	r0,w_paused			@; the title, centred
 	ldrh	r1,[r0]
@@ -1091,7 +1089,7 @@ igm_draw:
 	adrl	r3,c_ink
 	bl		igm_word
 	bl		igm_count
-	mov		r10,r0
+	mov		r7,r0
 	mov		r4,#0				@; row
 	mov		r5,#IGM_ROW0		@; its top
 4:	adrl	r6,igm_names
@@ -1117,28 +1115,39 @@ igm_draw:
 	mov		r3,#5
 	ldr		r12,=IGM_BLUE
 	bl		igm_fill
-5:	add		r4,r4,#1
-	add		r5,r5,#IGM_ROW
-	cmp		r4,r10
-	blt		4b
-	cmp		r10,#4				@; On / Off for Cheats, on the right
-	bne		8f
-	bl		igm_cheat_on
-	cmp		r0,#1
+5:	cmp		r4,#2				@; on the right of Save state: Off, Saving, Saved
 	bne		6f
+	adrl	r0,RTS_switch
+	ldr		r0,[r0]
+	cmp		r0,#1
+	bne		7f
+	movs	r0,r10
+	bne		8f
+	b		10f
+6:	cmp		r4,#4				@; of Cheats: On, Off
+	bne		10f
+	adrl	r0,CheatONOFF
+	ldr		r0,[r0]
+	ldr		r0,[r0]
+	cmp		r0,#1
 	adrl	r0,w_on
-	adrl	r3,c_ink
-	b		7f
-6:	adrl	r0,w_off
+	beq		8f
+7:	adrl	r0,w_off
 	adrl	r3,c_mute
-7:	ldrh	r1,[r0]
+	b		9f
+8:	adrl	r3,c_ink
+9:	ldrh	r1,[r0]
 	rsb		r1,r1,#224
-	mov		r2,#(IGM_ROW0+3*IGM_ROW+16-IGM_BASE)
+	add		r2,r5,#(16-IGM_BASE)
 	bl		igm_word
-8:	ldmfd	sp!,{r4-r10,pc}
+10:	add		r4,r4,#1
+	add		r5,r5,#IGM_ROW
+	cmp		r4,r7
+	blt		4b
+	ldmfd	sp!,{r4-r7,pc}
 	.ltorg
 igm_names:
-	.word	w_quit-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
+	.word	w_return-igm_names, w_quit-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
 	.align
 	.align
 register_list:

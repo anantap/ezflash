@@ -1,0 +1,17 @@
+# sim/ingame/state.sh: the quick save and quick load keys, without a menu
+wait 100
+peek FRAMES 1
+hold L+R+SELECT
+wait 6
+release
+wait 300
+shot 1saved
+peek FRAMES 1
+wait 200
+peek FRAMES 1
+hold L+R+START
+wait 6
+release
+wait 200
+shot 2loaded
+peek FRAMES 1

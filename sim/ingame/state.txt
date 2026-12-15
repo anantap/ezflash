@@ -1,0 +1,68 @@
+# sim/ingame/state.sh: save states, in a stand-in game that counts frames
+wait 100
+# open: on Return to game. Save, and stay
+hold L+R+START
+wait 6
+release
+wait 60
+shot 1menu
+press DOWN
+press DOWN
+peek FRAMES 1
+hold A
+wait 4
+release
+wait 8
+shot 2saving
+wait 400
+shot 3saved
+peek FRAMES 1
+# back with Return to game: the game goes on as if nothing happened
+press UP
+press UP
+shot 4return
+press A
+wait 60
+shot 5back
+peek FRAMES 1
+wait 200
+# later: load
+hold L+R+START
+wait 6
+release
+wait 60
+peek FRAMES 1
+press DOWN
+press DOWN
+press DOWN
+press A
+wait 200
+shot 6loaded
+peek FRAMES 1
+peek 02020000 1
+peek 06017FF0 1
+# save twice in one go, quit with B, load again at once
+hold L+R+START
+wait 6
+release
+wait 60
+press DOWN
+press DOWN
+peek FRAMES 1
+press A
+wait 400
+press A
+wait 400
+press DOWN
+press A
+wait 200
+shot 7again
+peek FRAMES 1
+hold L+R+START
+wait 6
+release
+wait 60
+press B
+wait 60
+shot 8b
+peek FRAMES 1

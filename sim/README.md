@@ -40,8 +40,11 @@ sim/ingame/build.sh             # → out/ingame-test.gba
 sim/ingame/shots.sh             # plays sim/ingame/script.txt → out/shots-ingame/*.png
 ```
 
-`shot` runs it with `SHOT_SRAM512=1` (64 KB of SRAM): the menu keeps the
-game's screen in SRAM. The cart switches SRAM pages for the last 11 KB of it;
-mGBA doesn't, so in the emulator the top 22 rows come back wrong after the
-menu closes. Reset, Save and Load jump into the game's own interrupt handler
-and aren't tested here.
+`shot` runs it with `SHOT_BANKS=1`: 16 pages of 64 KB of SRAM, switched as on
+the Omega, where the menu keeps the game's screen and save states.
+
+`sim/ingame/state.sh` tests saving and loading for real, with a second stand-in
+game (`state.c`) that counts frames: save and stay, return, load, save twice.
+After each the picture must be the same as in a run that never opened the menu.
+It does the same for the quick save and quick load keys (`gba_rts_only.s`).
+Quit to menu restarts the cart and isn't tested here.

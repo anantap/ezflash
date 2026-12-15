@@ -1,11 +1,14 @@
 @;--------------------------------------------------------------------
-	.section   	.iwram,"ax",%progbits
+	@; In ROM: the kernel only copies this onto the end of each game it patches.
+	.section   	.text.rts_only,"ax",%progbits
 		
 	.global  RTS_only_ReplaceIRQ_start
 	.global  RTS_only_ReplaceIRQ_end
 	.global  RTS_only_Return_address_L
 	.global  RTS_only_SAVE_key
 	.global  RTS_only_LOAD_key
+	.global  RTS_only_resume
+	.global  RTS_only_irq		@; for the test ROMs in sim/ingame
 
 
 	
@@ -81,8 +84,8 @@ REG_WAITCNT		= 0x204
 	.arm
 RTS_only_ReplaceIRQ_start:
 	MOV             R0, #0x4000000
-	ADR             R1, RTS_irq
-	STR             R1, [R0,#-4] @; 0x3FFFFFC = RTS_irq;
+	ADR             R1, RTS_only_irq
+	STR             R1, [R0,#-4] @; 0x3FFFFFC = RTS_only_irq;
 	LDR             R0, =0x12345678
 	BX              R0
 	.align
@@ -92,7 +95,7 @@ RTS_only_Return_address_L:
 spend_0x80:
 	.word 0x0203FE00   @; default
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-RTS_irq:
+RTS_only_irq:
 	LDR			R1, [R0,#0x200]
 	TST			R1, #0x10000
 	TSTEQ		R1, #0x10000000
@@ -112,11 +115,50 @@ check_load:
 	ldr 		r3,[r3]
 	cmp 		r2,r3 	
 	beq 		call_Load	
+	ldr		r2,RTS_only_resume
+	cmp		r2,#0
+	bne		resume_wait
+resume_no:
 	ldr 		pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine								
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+@; Resume (SELECT in the browser): the kernel sets RTS_only_resume, and a mark in the
+@; save state itself. The game starts as always, until its sound timer runs (a
+@; state can't hold how that is set) or 5 seconds at most; then the state loads.
+@; The mark goes first, so it loads once, also after a reset inside the game.
+resume_wait:
+	ldr		r1,[r0,#-0x1C]		@; frames so far, at 0x3007FE4; below 0: done
+	adds	r1,r1,#1
+	bmi		resume_no
+	str		r1,[r0,#-0x1C]
+	cmp		r1,#30
+	blt		resume_no
+	add		r12,r0,#0x100
+	ldrh	r2,[r12,#2]			@; timers 0 and 1
+	ldrh	r3,[r12,#6]
+	orr		r2,r2,r3
+	tst		r2,#0x80
+	cmpeq	r1,#0x130
+	blt		resume_no
+	mov		r1,#0x80000000
+	str		r1,[r0,#-0x1C]
+	stmfd	sp!,{r0,lr}
+	mov		r0,#0xA0
+	bl		SetRampage
+	ldr		r2,=0x0E00FFE0
+	ldrb	r3,[r2]
+	strb	r0,[r2]
+	cmp		r3,#'R'
+	beq		call_Load
+	mov		r0,#0
+	bl		SetRampage
+	ldmfd	sp!,{r0,lr}
+	b		resume_no
+	.ltorg
+RTS_only_resume:
+	.word 0
 RTS_only_SAVE_key:
 	.word 0xFB @;L+R+select
 RTS_only_LOAD_key:
@@ -389,6 +431,10 @@ errorRTS:
 checkOK:
 	ldr r0,=0x4000208   @;0x4000208
 	mov r1,#0
+	strh r1,[r0]
+	ldr r0,=0x4000000			@;layers off while the graphics are written: they showed as noise
+	ldrh r1,[r0]
+	bic r1,r1,#0x1F00
 	strh r1,[r0]
 
 	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
