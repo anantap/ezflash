@@ -2,10 +2,9 @@
 // in mGBA. It copies the patch into EWRAM as the kernel copies it onto the end
 // of a game, fills in what GBApatch.c fills in, and opens the menu:
 //   START   save state on, no cheats
-//   SELECT  save state off, two cheats (to see the Cheats row and the
-//           "Save state is off" line)
-// Reset, Save and Load jump into the game's own IRQ handler and are only
-// tested on the cart.
+//   SELECT  save state off, two cheats (to see the Cheats row, and
+//           Save state Off)
+// Save state and Load state are tested in state.c; Quit to menu only on the cart.
 #include <stdint.h>
 #include <string.h>
 

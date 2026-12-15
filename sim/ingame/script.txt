@@ -20,14 +20,20 @@ shot 07-cheats-menu
 press UP
 shot 08-cheats-row
 press A
-wait 60
 shot 09-cheats-on
-press SELECT
-wait 60
-shot 10-menu-on
+# Save state is off: A does nothing there
+press UP
+press UP
+press A
+wait 30
+shot 10-save-off
 press DOWN
 press A
-shot 11-save-off
-press B
+wait 30
+press UP
+press UP
+press UP
+shot 11-return
+press A
 wait 60
 shot 12-back

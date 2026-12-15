@@ -23,18 +23,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT = os.path.join(ROOT, "assets/fonts/geist/Geist-Regular.ttf")
 OUT = os.path.join(ROOT, "omega/source/ingame_menu_art.inc")
 SIZE = 12          # as the kernel menu's names (ui_font_body)
-WORD_H = 13        # rows kept: from BASE above the baseline to 1 under it
+WORD_H = 16        # rows a word may take: from BASE above the baseline to 4 under it
 BASE = 12
 
 WORDS = [
     ("w_paused", "Paused"),
+    ("w_return", "Return to game"),
     ("w_quit", "Quit to menu"),
     ("w_save", "Save state"),
     ("w_load", "Load state"),
     ("w_cheats", "Cheats"),
     ("w_on", "On"),
     ("w_off", "Off"),
-    ("w_rts_off", "Save state is off"),
+    ("w_saving", "Saving"),
+    ("w_saved", "Saved"),
 ]
 
 COLOURS = [("c_ink", (242, 242, 242)), ("c_mute", (139, 139, 139))]

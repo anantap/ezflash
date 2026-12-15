@@ -3,7 +3,8 @@
 //   shot ROM SCRIPT OUTDIR
 // Script lines:  wait FRAMES | peek ADDR N (hex address, N words to stderr) | press KEY [FRAMES] | hold KEY | release | shot NAME
 //                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
-// Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM.
+// Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM; SHOT_BANKS=1 also the Omega's
+// 64 KB pages of it, picked by writing to 0x9C00000 (save states live there).
 // Keys: A B SELECT START RIGHT LEFT UP DOWN R L (hold combines: hold L+START)
 #include <mgba/core/core.h>
 #include <mgba/core/config.h>
@@ -21,6 +22,22 @@ static int keymask(const char *s) {
 	for (char *t = strtok(buf, "+"); t; t = strtok(NULL, "+"))
 		for (int i = 0; i < 10; i++) if (!strcmp(t, names[i])) m |= 1 << i;
 	return m;
+}
+
+// The Omega's save memory: 16 pages of 64 KB, the one at 0x0E000000 picked by a
+// halfword write to 0x9C00000 (SetRampage in gba_rts_patch.s: 0x00, 0x10 .. 0xF0).
+static unsigned char banks[16][0x10000];
+static int bank;
+static void (*store16)(struct ARMCore *, uint32_t, int16_t, int *);
+static void store16_banks(struct ARMCore *cpu, uint32_t a, int16_t v, int *cycles) {
+	if (a == 0x09C00000) {
+		unsigned char *sram = ((struct GBA *)cpu->master)->memory.savedata.data;
+		memcpy(banks[bank], sram, 0x10000);
+		bank = (v >> 4) & 15;
+		memcpy(sram, banks[bank], 0x10000);
+		return;
+	}
+	store16(cpu, a, v, cycles);
 }
 
 static void quiet(struct mLogger *l, int cat, enum mLogLevel lvl, const char *fmt, va_list a) {
@@ -44,6 +61,12 @@ int main(int argc, char **argv) {
 	// menu keeps the screen there); mGBA's own guess is 32 KB
 	if (getenv("SHOT_SRAM512"))
 		GBASavedataInitSRAM512(&((struct GBA *)core->board)->memory.savedata);
+	if (getenv("SHOT_BANKS")) {
+		struct ARMCore *cpu = core->cpu;
+		GBASavedataInitSRAM512(&((struct GBA *)core->board)->memory.savedata);
+		store16 = cpu->memory.store16;
+		cpu->memory.store16 = store16_banks;
+	}
 	FILE *sc = fopen(argv[2], "r");
 	char line[256]; int held = 0;
 	while (fgets(line, sizeof line, sc)) {
