@@ -141,15 +141,28 @@ void ui_icon(const char *const *rows, int x, int y, u16 c)
 
 // ---- text --------------------------------------------------------------
 
+// The text colour at each cover over black, where nearly all text is: worked
+// out once per colour. Two are kept, for the chosen name and the others.
+static struct { u16 c, on[16]; } shades[2];
+static int shade_next;
+static const u16 *shades_of(u16 c)
+{
+	for (int k = 0; k < 2; k++) if (shades[k].c == c && shades[k].on[15] == c) return shades[k].on;
+	int k = shade_next; shade_next ^= 1;
+	shades[k].c = c;
+	for (int a = 0; a < 16; a++) shades[k].on[a] = a == 15 ? c : mix(0, c, a + (a >> 3));
+	return shades[k].on;
+}
+
 // one pixel of cover a (0..15) in c
-static inline __attribute__((always_inline)) void px(u16 *p, u32 a, u16 c)
+static inline __attribute__((always_inline)) void px(u16 *p, u32 a, u16 c, const u16 *on)
 {
 	if (!a) return;
-	if (a == 15) { *p = c; return; }
+	if (a == 15 || !*p) { *p = on[a]; return; }
 	*p = mix(*p, c, a + (a >> 3));            // 1..14 to 1..15 of 16
 }
 
-static FAST __attribute__((noinline)) void glyph(const UiFont *f, const UiGlyph *g, int x, int y, u16 c, int cx0, int cx1)
+static FAST __attribute__((noinline)) void glyph(const UiFont *f, const UiGlyph *g, int x, int y, u16 c, const u16 *on, int cx0, int cx1)
 {
 	const u8 *b = f->bits + g->off;
 	int stride = (g->w + 1) >> 1;
@@ -164,14 +177,14 @@ static FAST __attribute__((noinline)) void glyph(const UiFont *f, const UiGlyph 
 		u16 *row = ui_buf + (gy + j) * UI_W + gx;
 		const u8 *br = b + j * stride;
 		int i = i0;
-		if (i & 1) { px(row + i, br[i >> 1] >> 4, c); i++; }
+		if (i & 1) { px(row + i, br[i >> 1] >> 4, c, on); i++; }
 		for (; i + 1 < i1; i += 2) {
 			u32 byte = br[i >> 1];
 			if (!byte) continue;
-			px(row + i, byte & 15, c);
-			px(row + i + 1, byte >> 4, c);
+			px(row + i, byte & 15, c, on);
+			px(row + i + 1, byte >> 4, c, on);
 		}
-		if (i < i1) px(row + i, br[i >> 1] & 15, c);
+		if (i < i1) px(row + i, br[i >> 1] & 15, c, on);
 	}
 }
 
@@ -207,6 +220,7 @@ static inline __attribute__((always_inline)) int char_adv(const UiFont *f, const
 FAST int ui_text_clip(const UiFont *f, int x, int y, const char *str, u16 c, int cx0, int cx1)
 {
 	const unsigned char *s = (const unsigned char *)str;
+	const u16 *on = shades_of(c);
 	int x0 = x;
 	if (cx0 < 0) cx0 = 0;
 	if (cx1 > UI_W) cx1 = UI_W;
@@ -218,7 +232,7 @@ FAST int ui_text_clip(const UiFont *f, int x, int y, const char *str, u16 c, int
 			else if (s[0] >= ' ') {
 				unsigned ch = s[0];
 				if (ch < f->first || ch >= f->first + f->count) ch = '?';
-				glyph(f, &f->g[ch - f->first], x, y, c, cx0, cx1);
+				glyph(f, &f->g[ch - f->first], x, y, c, on, cx0, cx1);
 			}
 		}
 		x += adv;

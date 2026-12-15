@@ -131,6 +131,7 @@ static int is_dir(FILINFO *fi) { return fi->fattrib == AM_DIR || fi->fattrib == 
 // Reads the current folder: its subfolders, and whether it holds games.
 static void read_level(void)
 {
+	rule_forget(0); rule_forget(1);
 	if (reading) { f_closedir(&dir); reading = 0; }
 	folder_total = 0;
 	has_self = 0;
@@ -168,6 +169,7 @@ static void read_start(int i)
 	TCHAR p[MAX_path_len];
 	if (reading) { f_closedir(&dir); reading = 0; }
 	g_count = r_count = 0;
+	rule_forget(1);
 	g_has_dirs = 0;
 	g_for = i;
 	if (top_kind(i, &j) == T_RECENT) {
@@ -186,6 +188,7 @@ static void read_finish(void)
 	f_closedir(&dir);
 	reading = 0;
 	g_count = r_count;
+	rule_forget(1);
 	for (int i = 0; i < g_count; i++) {
 		if (order[i] == i) continue;
 		memcpy(&pFilename_temp, &pFilename_buffer[i], sizeof(FM_FILE_FS));
@@ -305,6 +308,7 @@ static void draw_top(void)
 // After another screen: clear what the band doesn't cover, then the top line.
 static void draw_all(void)
 {
+	rule_forget(0); rule_forget(1);
 	ui_bg(0, 0, UI_W, UI_H);
 	ui_present_all();
 #ifdef EZ_PERF

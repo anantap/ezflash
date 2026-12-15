@@ -9,6 +9,10 @@
 typedef const char *(*RuleName)(int i, char *buf, int size);
 typedef struct { int count, sel; s32 pos; RuleName name; } RuleScale;
 
+// Forget scale k's names: call whenever its list changes, and when the screen
+// comes back from something else. Layouts remember names between calls.
+void rule_forget(int k);
+
 // Works out where scale k (0 or 1) puts its names, on baseline base, and its
 // ticks against boundary: up = 1 above it, 0 below. s = 0 leaves k empty.
 // The layout stays until the next call for k, so a scale that hasn't moved

@@ -2,10 +2,7 @@
 #include "rule.h"
 
 #define GAP      16          // between two names
-#define LINE_W   200         // a line is cut to this
-#ifndef WRAP_W
-#define WRAP_W   200         // a name wider than this goes over two lines
-#endif
+#define LINE_W   200         // a name wider than this goes over two lines, each cut to it
 #define LEAD     16          // from one line to the next
 #define TICK     28          // short ticks; every fourth is long
 #define NAME_LEN 100
@@ -14,11 +11,16 @@
 
 #define MAXV     16          // names that can be on screen in one scale
 
-// A name on one line (w2 0) or two: t holds both, the second from t[two].
-typedef struct { char t[NAME_LEN]; s16 x, w1, w2; u8 two, front; } Spot;
+#define KEEP     32          // names remembered per scale: a power of two, over MAXV
+
+// Item i's name as it is drawn: its line, or two, cut to fit and their widths
+// (w2 0: one line). w is the room the name takes.
+typedef struct { int i; s16 w, w1, w2; char t1[NAME_LEN], t2[NAME_LEN]; } Name;
+typedef struct { const Name *name; s16 x; u8 front; } Spot;
 typedef struct {
 	int on, base, boundary, up, off, n;
 	Spot v[MAXV];
+	Name names[KEEP];
 } Scale;
 
 // EWRAM is full, so the layouts borrow the end of the kernel's 128 KB
@@ -31,66 +33,90 @@ _Static_assert(UI_W * UI_H * 2 + 2 * sizeof(Scale) <= 0x20000, "layouts don't fi
 
 int rule_split;
 
-// Splits a name that is too wide, in place: at its " - " if it has one (the
-// dash goes), else at the space nearest the middle. Returns the width it
-// takes (lines 1: it stays on one, as folders do); w1, w2 are the lines' own widths, two where the second starts.
-static int wrap(char *t, int lines, int *w1, int *w2, int *two)
+void rule_forget(int k)
 {
-	int full = ui_name_w(t), cut = 0, next = 0;
-	*w1 = full; *w2 = 0; *two = 0;
-	char *d = lines > 1 ? strstr(t, " - ") : 0;
-	if (full <= WRAP_W && !rule_split) d = 0;
-	if (d || (lines > 1 && full > WRAP_W)) {
-		if (d) { cut = d - t; next = cut + 3; }
-		else {
-			int mid = strlen(t) / 2, best = NAME_LEN;
-			for (int i = 1; t[i]; i++) {
-				int off = i < mid ? mid - i : i - mid;
-				if (t[i] == ' ' && off < best) { best = off; cut = i; next = i + 1; }
-			}
-		}
-		if (cut && t[next]) {
-			t[cut] = 0;
-			*two = next;
-			*w1 = ui_name_w(t);
-			*w2 = ui_name_w(t + next);
+	for (int i = 0; i < KEEP; i++) sc[k].names[i].i = -1;
+}
+
+// Cuts a line that is too wide, ending it in "...". Returns its width.
+static int fit(char *t)
+{
+	int w = ui_name_w(t), dots = ui_name_w("...");
+	if (w <= LINE_W) return w;
+	int i = 0, used = 0;
+	while (t[i]) {
+		char one[3] = { t[i], 0, 0 };
+		if ((u8)t[i] >= 0x80) one[1] = t[i + 1];     // a Chinese character: two bytes
+		int adv = ui_name_w(one);
+		if (used + adv + dots > LINE_W || i > NAME_LEN - 6) break;
+		used += adv;
+		i += one[1] ? 2 : 1;
+	}
+	while (i && t[i - 1] == ' ') i--;
+	strcpy(t + i, "...");
+	return ui_name_w(t);
+}
+
+// Splits a name at its " - " if it has one (the dash goes), else at the space
+// nearest the middle. One with neither stays on one line.
+static void split(Name *m)
+{
+	char *t = m->t1, *d = strstr(t, " - ");
+	int cut = 0, next = 0;
+	if (d) { cut = d - t; next = cut + 3; }
+	else {
+		int mid = strlen(t) / 2, best = NAME_LEN;
+		for (int i = 1; t[i]; i++) {
+			int off = i < mid ? mid - i : i - mid;
+			if (t[i] == ' ' && off < best) { best = off; cut = i; next = i + 1; }
 		}
 	}
-	int w = *w1 > *w2 ? *w1 : *w2;
-	return w > LINE_W ? LINE_W : w;
+	if (!cut || !t[next]) return;
+	strcpy(m->t2, t + next);
+	t[cut] = 0;
 }
 
-static void put(int k, const char *t, int x, int front, int w1, int w2, int two)
+// Item i's name. Reading, measuring and splitting it takes a while, and the
+// same few names are on screen frame after frame, so they are remembered.
+static const Name *name_of(int k, const RuleScale *s, int i)
 {
-	if (sc[k].n >= MAXV) return;
-	Spot *p = &sc[k].v[sc[k].n++];
-	memcpy(p->t, t, NAME_LEN);
-	p->x = x; p->w1 = w1; p->w2 = w2; p->two = two; p->front = front;
+	Name *m = &sc[k].names[i & (KEEP - 1)];
+	if (m->i == i) return m;
+	const char *t = s->name(i, m->t1, NAME_LEN);
+	if (t != m->t1) { strncpy(m->t1, t, NAME_LEN - 1); m->t1[NAME_LEN - 1] = 0; }
+	m->i = i;
+	m->t2[0] = 0;
+	// folders stay on one line: the ticks are right under them
+	if (k == 1 && (ui_name_w(m->t1) > LINE_W || (rule_split && strstr(m->t1, " - ")))) split(m);
+	m->w1 = fit(m->t1);
+	m->w2 = m->t2[0] ? fit(m->t2) : 0;
+	m->w = m->w1 > m->w2 ? m->w1 : m->w2;
+	return m;
 }
 
-static void line(const char *t, int x, int w, int base, u16 c)
+// One line, centred on x. Only x0..x1 is drawn.
+static void line(const char *t, int x, int w, int base, u16 c, int x0, int x1)
 {
-	if (base - UI_NAME->ascent >= ui_y1 || base - UI_NAME->ascent + UI_NAME->height <= ui_y0) return;
-	if (w <= LINE_W) ui_text(UI_NAME, x - w / 2, base - UI_NAME->ascent, t, c);
-	else ui_name_fit(x, base, LINE_W, t, c, 1);
+	int top = base - UI_NAME->ascent;
+	if (top >= ui_y1 || top + UI_NAME->height <= ui_y0) return;
+	ui_text_clip(UI_NAME, x - w / 2, top, t, c, x0, x1);
 }
 
-// One name, its lines centred on its x; measured once, in rule_layout.
-static void spot(const Spot *p, int base, u16 c)
+static void spot(const Spot *p, int base, u16 c, int x0, int x1)
 {
-	line(p->t, p->x, p->w1, base, c);
-	if (p->two) line(p->t + p->two, p->x, p->w2, base + LEAD, c);
+	const Name *m = p->name;
+	line(m->t1, p->x, m->w1, base, c, x0, x1);
+	if (m->w2) line(m->t2, p->x, m->w2, base + LEAD, c, x0, x1);
 }
 
 int rule_two_lines(int k)
 {
-	for (int i = 0; sc[k].on && i < sc[k].n; i++) if (sc[k].v[i].front) return sc[k].v[i].two != 0;
+	for (int i = 0; sc[k].on && i < sc[k].n; i++) if (sc[k].v[i].front) return sc[k].v[i].name->w2 != 0;
 	return 0;
 }
 
 void rule_layout(int k, const RuleScale *s, int base, int boundary, int up)
 {
-	char buf[NAME_LEN];
 	sc[k].on = s != 0; sc[k].n = 0;
 	if (!s) return;
 	sc[k].base = base; sc[k].boundary = boundary; sc[k].up = up;
@@ -112,32 +138,21 @@ void rule_layout(int k, const RuleScale *s, int base, int boundary, int up)
 	if (near < 0) near = 0;
 	if (near >= n) near = n - 1;
 
-	int w1, w2, two;
-	const char *nm = s->name(f, buf, NAME_LEN);
-	if (nm != buf) { strncpy(buf, nm, NAME_LEN - 1); buf[NAME_LEN - 1] = 0; }
-	int wf = wrap(buf, k + 1, &w1, &w2, &two);
-	int step = 0;
-	if (f + 1 < n) {
-		char next[NAME_LEN];
-		int a, b, t;
-		nm = s->name(f + 1, next, NAME_LEN);
-		if (nm != next) { strncpy(next, nm, NAME_LEN - 1); next[NAME_LEN - 1] = 0; }
-		step = wf / 2 + GAP + wrap(next, k + 1, &a, &b, &t) / 2;
-	}
+	int wf = name_of(k, s, f)->w;
+	int step = f + 1 < n ? wf / 2 + GAP + name_of(k, s, f + 1)->w / 2 : 0;
 	int at = (step * fr) >> 8;
 
 	// right of f, then left of it
 	for (int dir = 1; dir >= -1; dir -= 2) {
 		int c = 0, w = wf;
-		for (int i = dir > 0 ? f : f - 1; i >= 0 && i < n; i += dir) {
-			const char *t = s->name(i, buf, NAME_LEN);
-			if (t != buf) { strncpy(buf, t, NAME_LEN - 1); buf[NAME_LEN - 1] = 0; }
-			int wi = wrap(buf, k + 1, &w1, &w2, &two);
-			if (i != f) c += dir * (w / 2 + GAP + wi / 2);
-			w = wi;
+		for (int i = dir > 0 ? f : f - 1; i >= 0 && i < n && sc[k].n < MAXV; i += dir) {
+			const Name *m = name_of(k, s, i);
+			if (i != f) c += dir * (w / 2 + GAP + m->w / 2);
+			w = m->w;
 			int x = UI_CX + c - at;
-			if (dir > 0 ? x - wi / 2 > UI_W : x + wi / 2 < 0) break;
-			put(k, buf, x, i == near, w1, w2, two);
+			if (dir > 0 ? x - w / 2 > UI_W : x + w / 2 < 0) break;
+			Spot *p = &sc[k].v[sc[k].n++];
+			p->name = m; p->x = x; p->front = i == near;
 		}
 	}
 }
@@ -150,16 +165,16 @@ static inline __attribute__((always_inline)) u16 dim(u16 c, int keep)
 	return (u16)(x | (x >> 16));
 }
 
+// Nothing is drawn in the outer 16 px; the next 32 fade, two pixels a step.
 static FAST __attribute__((noinline)) void fade_rows(int y0, int y1)
 {
 	for (int y = y0; y < y1; y++) {
-		u16 *row = ui_buf + y * UI_W;
-		for (int x = 0; x < 16; x++) { row[x] = 0; row[UI_W - 1 - x] = 0; }
-		for (int x = 16; x < 48; x++) {
-			int keep = (x - 16) >> 1;                 // 0 .. 15 of 16
-			u16 *l = row + x, *r = row + UI_W - 1 - x;
-			if (*l) *l = dim(*l, keep);
-			if (*r) *r = dim(*r, keep);
+		u32 *l = (u32 *)(ui_buf + y * UI_W + 16), *r = (u32 *)(ui_buf + y * UI_W + UI_W - 18);
+		for (int keep = 0; keep < 16; keep++, l++, r--) {
+			u32 v = *l;
+			if (v) *l = dim(v & 0xFFFF, keep) | (u32)dim(v >> 16, keep) << 16;
+			v = *r;
+			if (v) *r = dim(v & 0xFFFF, keep) | (u32)dim(v >> 16, keep) << 16;
 		}
 	}
 }
@@ -168,7 +183,7 @@ static FAST __attribute__((noinline)) void fade_rows(int y0, int y1)
 static int in_strip(int base)
 {
 	int top = base - UI_NAME->ascent;
-	return top < ui_y1 && top + UI_NAME->height + LEAD > ui_y0;
+	return top < ui_y1 && top + UI_NAME->height + (base > UI_H / 2 ? LEAD : 0) > ui_y0;
 }
 
 FAST void rule_draw(int fy0, int fy1)
@@ -179,14 +194,14 @@ FAST void rule_draw(int fy0, int fy1)
 		if (t0 < ui_y1 && t0 + 8 > ui_y0)
 			for (int j = -8; j < 16; j++) {
 				int x = UI_CX + j * TICK - sc[k].off;
-				if (x < 0 || x >= UI_W || x == UI_CX) continue;
+				if (x < 16 || x >= UI_W - 16 || x == UI_CX) continue;
 				int major = ((j % 4) + 4) % 4 == 0;
 				int h = major ? 8 : 4;
 				ui_fill(x, sc[k].up ? b - h : b, 1, h, major ? C(90, 90, 90) : C(50, 50, 50));
 			}
 		if (!in_strip(sc[k].base)) continue;
 		for (int i = 0; i < sc[k].n; i++)
-			if (!sc[k].v[i].front) spot(&sc[k].v[i], sc[k].base, UI_MUTE);
+			if (!sc[k].v[i].front) spot(&sc[k].v[i], sc[k].base, UI_MUTE, 16, UI_W - 16)   /* the rest fades to black */;
 	}
 	// fade only the rows that hold something: names and ticks
 	for (int k = 0; k < 2; k++) {
@@ -205,7 +220,7 @@ FAST void rule_draw(int fy0, int fy1)
 	for (int k = 0; k < 2; k++) {
 		if (!sc[k].on || !in_strip(sc[k].base)) continue;
 		for (int i = 0; i < sc[k].n; i++)
-			if (sc[k].v[i].front) spot(&sc[k].v[i], sc[k].base, UI_INK);
+			if (sc[k].v[i].front) spot(&sc[k].v[i], sc[k].base, UI_INK, 0, UI_W);
 	}
 }
 
