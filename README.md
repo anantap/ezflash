@@ -95,6 +95,9 @@ like B, goes back.
 - **Save state** says Saving, then Saved, and the menu stays open. The screen
   goes dark for a moment near the end, while the game's picture is saved. With
   Save state off in Settings its row says Off.
+- **Load state** fades out, loads in the dark and fades the game in; the stock
+  menu showed the game's graphics as noise meanwhile. The quick load keys blank
+  the screen to the game's background colour.
 - **Quit to menu** (the stock kernel's "Reset") ends the game and goes back to
   the browser, on that game: it switches the cart back to the kernel and
   restarts. What the game saved itself is already on the card, in its `.sav`.

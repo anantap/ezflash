@@ -46,4 +46,5 @@ the Omega, where the menu keeps the game's screen and save states.
 `sim/ingame/state.sh` tests saving and loading for real, with a second stand-in
 game (`state.c`) that counts frames: save and stay, return, load, save twice.
 After each the picture must be the same as in a run that never opened the menu.
+It does the same for the quick save and quick load keys (`gba_rts_only.s`).
 Quit to menu restarts the cart and isn't tested here.

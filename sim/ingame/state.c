@@ -15,7 +15,14 @@ typedef volatile uint32_t vu32;
 #define PAL  ((vu16 *)0x05000000)
 #define OAM  ((vu16 *)0x07000000)
 
-extern char RTS_ReplaceIRQ_start[], RTS_ReplaceIRQ_end[], RTS_irq[], RTS_switch[], Cheat_count[];
+#ifdef QUICK                                 // no menu: L + R + SELECT saves, L + R + START loads
+#define RTS_ReplaceIRQ_start RTS_only_ReplaceIRQ_start
+#define RTS_ReplaceIRQ_end   RTS_only_ReplaceIRQ_end
+#define RTS_irq              RTS_only_irq
+#else
+extern char RTS_switch[];
+#endif
+extern char RTS_ReplaceIRQ_start[], RTS_ReplaceIRQ_end[], RTS_irq[];
 const char save_tag[] __attribute__((used)) = "SRAM_V113";
 #define COPY ((char *)0x02010000)
 
@@ -45,7 +52,9 @@ int main(void) {
 	R16(0x50) = 0x0140; R16(0x52) = 0x0808;    // the sprite blends with BG0
 
 	memcpy(COPY, RTS_ReplaceIRQ_start, RTS_ReplaceIRQ_end - RTS_ReplaceIRQ_start);
+#ifndef QUICK
 	*(vu32 *)(COPY + (RTS_switch - RTS_ReplaceIRQ_start)) = 1;
+#endif
 	*(vu32 *)0x03007FE0 = 0;
 	*(vu32 *)0x03007FF4 = (uint32_t)vblank;
 	*(vu32 *)0x03007FFC = (uint32_t)(COPY + (RTS_irq - RTS_ReplaceIRQ_start));

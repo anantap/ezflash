@@ -6,6 +6,7 @@
 	.global  RTS_only_Return_address_L
 	.global  RTS_only_SAVE_key
 	.global  RTS_only_LOAD_key
+	.global  RTS_only_irq		@; for the test ROMs in sim/ingame
 
 
 	
@@ -81,8 +82,8 @@ REG_WAITCNT		= 0x204
 	.arm
 RTS_only_ReplaceIRQ_start:
 	MOV             R0, #0x4000000
-	ADR             R1, RTS_irq
-	STR             R1, [R0,#-4] @; 0x3FFFFFC = RTS_irq;
+	ADR             R1, RTS_only_irq
+	STR             R1, [R0,#-4] @; 0x3FFFFFC = RTS_only_irq;
 	LDR             R0, =0x12345678
 	BX              R0
 	.align
@@ -92,7 +93,7 @@ RTS_only_Return_address_L:
 spend_0x80:
 	.word 0x0203FE00   @; default
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-RTS_irq:
+RTS_only_irq:
 	LDR			R1, [R0,#0x200]
 	TST			R1, #0x10000
 	TSTEQ		R1, #0x10000000
@@ -389,6 +390,10 @@ errorRTS:
 checkOK:
 	ldr r0,=0x4000208   @;0x4000208
 	mov r1,#0
+	strh r1,[r0]
+	ldr r0,=0x4000000			@;layers off while the graphics are written: they showed as noise
+	ldrh r1,[r0]
+	bic r1,r1,#0x1F00
 	strh r1,[r0]
 
 	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)

@@ -776,7 +776,13 @@ wram_2000000:
 	b		igm_show
 	@;===================================================		
 	@;===================================================	
-call_Load:
+call_Load:						@; in the dark: the game writes over the menu in VRAM
+	mov		r0,#0				@; the menu fades out
+	mov		r1,#2
+	bl		igm_fade
+	mov		r7,#0x4000000
+	mov		r1,#3				@; layers off
+	strh	r1,[r7]
 	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
 	mov		r8,#0x40   @; 0x40 0x50 0x60 0x70
 	mov   r9,#0x2000000
@@ -841,6 +847,12 @@ register_list_loop:
 	bl  restore2_IO
 	b 	register_list_loop
 register_list_end:
+	mov		r0,#16				@; the game fades in, before its sound starts again
+	mvn		r1,#1
+	bl		igm_fade
+	add		r0,r10,#0x50		@; its own BLDCNT
+	add		r1,r11,#0x50
+	bl		restore2_IO
 
 	@;mov r10,#0x4000000
 	LDR r11,=0x0E008500		
