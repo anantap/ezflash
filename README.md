@@ -146,10 +146,12 @@ The earlier MinUI-style look for this cart is in the git history, up to commit
 Dark theme, icons per file type, box art as a card beside the list, menus as a
 card over the dimmed list. Settings, Help and Cheats keep their stock layout.
 
-## Status: not yet tried on a cart
+## Installing
 
-Both menus run in mGBA on a simulated SD card (the screenshots above). **Neither
-has run on real hardware yet.** Before you flash one:
+**Original Omega:** download [ezkernel.bin](https://github.com/anantap/ezflash/releases/latest/download/ezkernel.bin)
+(all versions are under [Releases](https://github.com/anantap/ezflash/releases)). It runs on a real cart.
+**Omega DE:** only tried in mGBA on a simulated SD card, **not on real hardware
+yet**; build it as below.
 
 1. Check which cart you have (above), and use only its file.
 2. Install it the way EZ-FLASH kernels are installed. Community guides agree
