@@ -106,8 +106,9 @@ Up / down choose (they wrap), A does it, B goes back to the game.
 - It opens when Save state is on together with Quit to menu or Sleep (or with
   cheats). With Quit to menu on and Save state off, the menu keys quit straight
   away. With Save state the only add-on there is no menu, as in the stock
-  kernel: L + R + SELECT saves and L + R + START loads. Settings lists them
-  under Keys.
+  kernel: one key combination saves and another loads (L + R + SELECT and
+  L + R + START unless changed). Settings then calls the two rows under Keys
+  Quick save and Quick load instead of Sleep keys and Menu keys.
 - Tested in mGBA with a stand-in game (`sim/ingame/`): drawing, moving, B back
   to the game, Cheats On / Off and the "Save state is off" line. Saving,
   loading and quitting jump into the game or the cart itself and need a real cart to test.
