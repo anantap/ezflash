@@ -47,9 +47,6 @@ static const Row rows[] = {
 	{ HEAD, S_NONE, "Keys", 0 },
 	{ KEYS, S_SLEEPKEYS, "Sleep keys", 0 },
 	{ KEYS, S_MENUKEYS, "Menu keys", 0 },
-	/* with Save state the only add-on there is no menu: these are fixed */
-	{ VALUE, S_NONE, "Quick save", "L + R + SELECT" },
-	{ VALUE, S_NONE, "Quick load", "L + R + START" },
 	{ HEAD, S_NONE, "Buttons", 0 },
 	{ VALUE, S_NONE, "Folders or games", "UP  DOWN" },
 	{ VALUE, S_NONE, "Slide", "LEFT  RIGHT" },
@@ -122,6 +119,17 @@ static int preset_of(const u8 *k)
 	for (int i = 0; i < NPRESETS; i++)
 		if (!memcmp(PRESETS[i], k, 3)) return i;
 	return -1;
+}
+
+// With Save state the only add-on no menu opens in a game: GBApatch.c then
+// gives the sleep keys to saving and the menu keys to loading, so that is
+// what their rows are called (as in the stock settings).
+static int quick(void) { return val[S_RTS] && !val[S_RESET] && !val[S_SLEEP] && !v_cheat; }
+static const char *row_name(const Row *r)
+{
+	if (r->id == S_SLEEPKEYS && quick()) return "Quick save";
+	if (r->id == S_MENUKEYS && quick()) return "Quick load";
+	return r->name;
 }
 
 static void keys_text(const u8 *k, char *out)
@@ -219,11 +227,12 @@ static void change(const Row *r, int d)
 		return;
 	}
 	if (r->kind == KEYS) {
-		u8 *k = r->id == S_SLEEPKEYS ? keys_sleep : keys_menu;
-		int p = preset_of(k);
+		int sleep = r->id == S_SLEEPKEYS;
+		u8 *k = sleep ? keys_sleep : keys_menu;
+		int p = preset_of(k), taken = preset_of(sleep ? keys_menu : keys_sleep);
 		p = p < 0 ? (d > 0 ? 0 : NPRESETS - 1) : p + d;
-		if (p < 0) p = 0;
-		if (p >= NPRESETS) p = NPRESETS - 1;
+		if (p == taken) p += d;                       // the same keys can't do both
+		if (p < 0 || p >= NPRESETS) return;
 		memcpy(k, PRESETS[p], 3);
 	}
 }
@@ -283,7 +292,7 @@ static void draw(void)
 		if (r->kind == HEAD) ui_label(UI_M + 2, y + ROW - 7, r->name, UI_MUTE, 0);
 		else {
 			int on = i == focus, base = y + 16;
-			ui_name(UI_M, base, r->name, on ? UI_INK : UI_MUTE, 0);
+			ui_name(UI_M, base, row_name(r), on ? UI_INK : UI_MUTE, 0);
 			row_value(r, base, on);
 			if (on) mark(base);
 		}
