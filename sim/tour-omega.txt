@@ -30,15 +30,6 @@ press LEFT
 press LEFT
 wait 60
 shot 08-recent
-press DOWN
-wait 20
-press RIGHT
-press RIGHT
-press RIGHT
-wait 60
-shot 08-recent-folder
-press UP
-wait 20
 press RIGHT
 wait 40
 press DOWN

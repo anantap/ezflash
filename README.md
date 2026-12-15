@@ -47,9 +47,10 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 
 - **Recently played** is the first folder; a folder's own games show under its
   name, its subfolders beside it.
-- In Recently played a game's folder stands over its name ("Homebrew" over
-  "Starfield Shooter"), so a short name in a series folder still says what it
-  is. A name too wide for one line (200 px) goes over two: at its " - ", or
+- In Recently played a game's folder stands over its name ("Zelda" over "The
+  Minish Cap") when it adds something: not a folder that only
+  sorts ("Fighting", "NES", "Mario & Wario"), nor one the name already mentions
+  ("Spider-Man", "Spider-Man 2"). A name with a " - " takes two lines there. A name too wide for one line (200 px) goes over two: at its " - ", or
   else at the space nearest the middle.
 - It opens where you left off: in the folder of the game played last, on that
   game (also after **Quit to menu** in a game, which restarts the kernel).
