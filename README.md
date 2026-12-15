@@ -52,8 +52,8 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   sorts ("Fighting", "NES", "Mario & Wario"), nor one the name already mentions
   ("Spider-Man", "Spider-Man 2"). A name with a " - " takes two lines there. A name too wide for one line (200 px) goes over two: at its " - ", or
   else at the space nearest the middle.
-- It opens where you left off: in the folder of the game played last, on that
-  game (also after **Quit to menu** in a game, which restarts the kernel).
+- It opens on Recently played, on the game played last, so A carries on with it
+  (also after **Quit to menu** in a game, which restarts the kernel).
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
   game clock, the in-game add-ons (quit to menu, save state, sleep, patch engine), the
   sleep and menu key combinations, the buttons, and the version.
