@@ -88,7 +88,20 @@ static const char *top_name(int i, char *buf, int size)
 static int recent_mode(void) { int j; return g_for >= 0 && top_kind(g_for, &j) == T_RECENT; }
 static const char *game_name(int i, char *buf, int size)
 {
-	if (recent_mode()) ui_display_name(base_name((char *)p_recently_play[i]), buf, size);
+	if (recent_mode()) {                       // "folder - game": the folder goes on a line of its own
+		const char *p = (char *)p_recently_play[i], *file = base_name(p), *d = file - 1;
+		int n = 0;
+		while (d > p && d[-1] != '/') d--;
+		if (d > p && file - 1 > d) {
+			n = file - 1 - d;
+			if (n > 40) n = 40;
+			memcpy(buf, d, n);
+			memcpy(buf + n, " - ", 3);
+			n += 3;
+		}
+		ui_display_name(file, buf + n, size - n);
+		if (n && n - 3 == (int)strlen(buf + n) && !memcmp(buf, buf + n, n - 3)) buf[n - 3] = 0;   // Splinter Cell/Splinter Cell: once
+	}
 	else ui_display_name((char *)pFilename_buffer[i].filename, buf, size);
 	return buf;
 }
@@ -326,6 +339,7 @@ static void draw_band(int part)
 	int games = g_for == dir_sel && g_count;
 	if (part & 1) rule_layout(0, &top, DIR_BASE, DIR_TICKS, 1);
 	if (part & 2) {
+		rule_split = recent_mode();
 		rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
 		int to = DOT_BELOW + (rule_two_lines(1) ? 16 : 0);
 		dot_low += dot_low < to ? 2 : dot_low > to ? -2 : 0;

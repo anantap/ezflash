@@ -45,12 +45,6 @@ CFLAGS	+=	-Wno-error=implicit-function-declaration -Wno-error=incompatible-point
 ifneq ($(shell $(CC) -Q --help=warnings 2>/dev/null | grep -c Wreturn-mismatch),0)
 CFLAGS	+=	-Wno-error=return-mismatch
 endif
-ifneq ($(WRAP_W),)
-CFLAGS	+=	-DWRAP_W=$(WRAP_W)
-endif
-ifeq ($(WRAP_TITLES),1)
-CFLAGS	+=	-DWRAP_TITLES
-endif
 ifeq ($(PERF),1)
 CFLAGS	+=	-DEZ_PERF
 endif

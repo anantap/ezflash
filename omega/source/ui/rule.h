@@ -17,6 +17,9 @@ void rule_layout(int k, const RuleScale *s, int base, int boundary, int up);
 // Draws both scales into the rows the strip holds: ticks, names, the outer
 // 48 px of rows fy0..fy1 faded to black, then the name on the line in full.
 void rule_draw(int fy0, int fy1);
+// Set: names with a " - " always take two lines, split there, not only those
+// too wide for one (Recently played: the folder over the game).
+extern int rule_split;
 // Does the name on the line of scale k take two lines?
 int rule_two_lines(int k);
 void rule_line(int y, int h);             // the white centre line

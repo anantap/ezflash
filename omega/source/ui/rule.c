@@ -29,6 +29,8 @@ extern u8 pReadCache[];
 #define sc ((Scale *)(pReadCache + UI_W * UI_H * 2))
 _Static_assert(UI_W * UI_H * 2 + 2 * sizeof(Scale) <= 0x20000, "layouts don't fit after the screen");
 
+int rule_split;
+
 // Splits a name that is too wide, in place: at its " - " if it has one (the
 // dash goes), else at the space nearest the middle. Returns the width it
 // takes (lines 1: it stays on one, as folders do); w1, w2 are the lines' own widths, two where the second starts.
@@ -37,9 +39,7 @@ static int wrap(char *t, int lines, int *w1, int *w2, int *two)
 	int full = ui_name_w(t), cut = 0, next = 0;
 	*w1 = full; *w2 = 0; *two = 0;
 	char *d = lines > 1 ? strstr(t, " - ") : 0;
-#ifndef WRAP_TITLES
-	if (full <= WRAP_W) d = 0;
-#endif
+	if (full <= WRAP_W && !rule_split) d = 0;
 	if (d || (lines > 1 && full > WRAP_W)) {
 		if (d) { cut = d - t; next = cut + 3; }
 		else {
