@@ -75,8 +75,9 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   internal RAM and copied to the screen, top to bottom ahead of the LCD, so
   nothing tears. The text code runs from that RAM too. In the emulator, at a
   real cart's memory timings, a frame of sliding takes at most 186 of the 228
-  scanlines a frame has (games; folders 123), so it stays at 60 fps. Moving
-  between the scales redraws only the blue squares. Presses are caught in the
+  scanlines a frame has (games; folders 123), so it stays at 60 fps. Each
+  frame starts as soon as the LCD has passed the scales, so it is drawn before
+  the LCD comes by again. Moving between the scales redraws only the blue squares. Presses are caught in the
   VBlank interrupt, so a slower frame can't drop one. `sim/perf.sh` measures it.
 - Sliding eases on a spring (a soft start, no snap at the end), and holding
   left or right glides at a speed that builds up instead of stepping in beats.
