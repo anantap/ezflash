@@ -18,4 +18,12 @@ done <<'T'
 ingame-test main gba_rts_patch
 state-test state gba_rts_patch
 quick-test state gba_rts_only -DQUICK
+resume-test state gba_rts_patch -DIN_ROM
+resume-quick state gba_rts_only -DQUICK -DIN_ROM
 T
+# what GBApatch.c writes into the patch, here into the ROM
+poke() { # ROM, symbol
+  local a; a=$(arm-none-eabi-nm "$B/$1.elf" | awk -v s="$2" '$3 == s { print $1 }')
+  printf '\001' | dd of="$ROOT/out/$1.gba" bs=1 seek=$((16#$a - 16#08000000)) conv=notrunc 2>/dev/null
+}
+poke resume-test RTS_switch; poke resume-test RTS_resume; poke resume-quick RTS_only_resume

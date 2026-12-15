@@ -1,0 +1,35 @@
+# sim/ingame/state.sh: SELECT in the browser. Save (SAVE), switch off and on,
+# start normally, then resume
+wait 500
+peek FRAMES 1
+SAVE
+peek FRAMES 1
+reset
+wait 300
+peek FRAMES 1
+# resume: the game starts, its sound timer runs from frame 50, the state loads
+hold SELECT
+reset
+wait 8
+release
+wait 30
+peek FRAMES 1
+wait 130
+shot 1resumed
+peek FRAMES 1
+# and only once
+wait 500
+peek FRAMES 1
+# the next normal start doesn't
+reset
+wait 400
+peek FRAMES 1
+# no sound timer: after 5 seconds
+hold SELECT+UP
+reset
+wait 8
+release
+wait 280
+peek FRAMES 1
+wait 120
+peek FRAMES 1

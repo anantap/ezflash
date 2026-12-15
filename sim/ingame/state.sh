@@ -37,5 +37,26 @@ for rom, play in (('state-test', 'state.txt'), ('quick-test', 'quick.txt')):
         at = run(f'wait {100 + n - base}\nshot ref\npeek FRAMES 1\n')[0]
         same = open(f'{out}/{shot}.ppm', 'rb').read() == open(f'{out}/ref.ppm', 'rb').read()
         check(at == n and same, f'{shot}: at {n}, as in an undisturbed run:')
+menu = 'hold L+R+START\nwait 6\nrelease\nwait 60\npress DOWN\npress DOWN\npress A\nwait 400\npress B\nwait 60'
+quick = 'hold L+R+SELECT\nwait 6\nrelease\nwait 300'
+for rom, how in (('resume-test', menu), ('resume-quick', quick)):
+    nm = subprocess.run(['arm-none-eabi-nm', f'{root}/sim/build/ingame/{rom}.elf'], capture_output=True, text=True).stdout
+    frames = next(l.split()[0] for l in nm.splitlines() if l.endswith(' frames'))
+    def play(script):
+        s = os.path.join(out, 'script.txt'); open(s, 'w').write(script.replace('SAVE', how).replace('FRAMES', frames))
+        r = subprocess.run([root + '/sim/build/shot', f'{root}/out/{rom}.gba', s, out],
+                           env={**os.environ, 'SHOT_BANKS': '1'}, capture_output=True, text=True, check=True)
+        return [int(l.split()[-1]) for l in r.stderr.splitlines() if l.startswith('peek')]
+    at, saved, normal, booting, resumed, later, next_, waiting, late = v = play(open(f'{root}/sim/ingame/resume.txt').read())
+    print(f'{rom} counts {v}')
+    check(200 < normal <= 300, '  a normal start after a save starts the game:')
+    check(booting < 50, '  resuming, the game starts first:')
+    check(at < resumed < at + 160, '  then the state loads:')
+    check(later - resumed == 500, '  once:')
+    check(next_ <= 400, '  not on the next normal start:')
+    check(200 < waiting <= 290 and at < late < at + 160, '  without a sound timer, after 5 seconds:')
+    base = play('wait 100\npeek FRAMES 1\n')[0]
+    n = play(f'wait {100 + resumed - base}\nshot ref\npeek FRAMES 1\n')[0]
+    check(n == resumed and open(f'{out}/1resumed.ppm', 'rb').read() == open(f'{out}/ref.ppm', 'rb').read(), '  the picture as in an undisturbed run:')
 sys.exit(not ok)
 PY

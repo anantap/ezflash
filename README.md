@@ -39,6 +39,7 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 | Left / right | Slide; hold to go faster |
 | L / R | Back / on to the next first letter |
 | A | Open the folder, or play with the add-ons switched on in Settings |
+| SELECT | Resume the game from its save state |
 | SELECT + A | Play once without any add-ons |
 | B | Back to the folders, then up a folder |
 | START | Settings: A or START on **Save** keeps changes, B leaves without them |
@@ -54,6 +55,14 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   else at the space nearest the middle.
 - It opens on Recently played, on the game played last, so A carries on with it
   (also after **Quit to menu** in a game, which restarts the kernel).
+- The bottom line says what START does, and SELECT when the game on the line
+  has a save state. The clock is gone; it is still set in Settings, for games
+  that use it.
+- **SELECT** resumes: the game starts as always, and once its sound timer runs
+  (5 seconds at most) the in-game menu's code loads the state, once. A state
+  doesn't hold how that timer is set, so loading at power-on would cost the
+  sound. GBA games only, with Save state on. The kernel marks the state for it
+  in the cart's SRAM; `sim/ingame/state.sh` tests the rest in mGBA.
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
   game clock, the in-game add-ons (quit to menu, save state, sleep, patch engine), the
   sleep and menu key combinations, the buttons, and the version.

@@ -11,6 +11,7 @@
 	.global  RTS_irq			@; the same
 	@;.global  RTS_Wakeup_key
 	.global	 RTS_switch
+	.global	 RTS_resume
 	.global	 Cheat_count
 	.global	 CHEAT
 	.global  no_CHEAT_end
@@ -152,9 +153,48 @@ cheat_loop:
 cheat_loop_end:
 	ldmfd   SP!, {r4-r6}
 nocheat:
+	ldr		r2,RTS_resume
+	cmp		r2,#0
+	bne		resume_wait
+resume_no:
 	ldr 		pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine									
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+@; Resume (SELECT in the browser): the kernel sets RTS_resume, and a mark in the
+@; save state itself. The game starts as always, until its sound timer runs (a
+@; state can't hold how that is set) or 5 seconds at most; then the state loads.
+@; The mark goes first, so it loads once, also after a reset inside the game.
+resume_wait:
+	ldr		r1,[r0,#-0x1C]		@; frames so far, at 0x3007FE4; below 0: done
+	adds	r1,r1,#1
+	bmi		resume_no
+	str		r1,[r0,#-0x1C]
+	cmp		r1,#30
+	blt		resume_no
+	add		r12,r0,#0x100
+	ldrh	r2,[r12,#2]			@; timers 0 and 1
+	ldrh	r3,[r12,#6]
+	orr		r2,r2,r3
+	tst		r2,#0x80
+	cmpeq	r1,#0x130
+	blt		resume_no
+	mov		r1,#0x80000000
+	str		r1,[r0,#-0x1C]
+	stmfd	sp!,{r0,lr}
+	mov		r0,#0xA0
+	bl		SetRampage
+	ldr		r2,=0x0E00FFE0
+	ldrb	r3,[r2]
+	strb	r0,[r2]
+	cmp		r3,#'R'
+	beq		call_Load
+	mov		r0,#0
+	bl		SetRampage
+	ldmfd	sp!,{r0,lr}
+	b		resume_no
+	.ltorg
+RTS_resume:
+	.word 0
 reset_now:
 	adr r1,reset_code
 	adr r3,reset_end
@@ -972,13 +1012,6 @@ igm_count:
 	moveq	r0,#4
 	bx		lr
 
-@; r0 = 1 while cheats run
-igm_cheat_on:
-	adrl	r0,CheatONOFF
-	ldr		r0,[r0]
-	ldr		r0,[r0]
-	bx		lr
-
 @; fills r2 x r3 pixels at r0, r1 with r12
 igm_fill:
 	stmfd	sp!,{r4-r6,lr}
@@ -1093,7 +1126,9 @@ igm_draw:
 	b		10f
 6:	cmp		r4,#4				@; of Cheats: On, Off
 	bne		10f
-	bl		igm_cheat_on
+	adrl	r0,CheatONOFF
+	ldr		r0,[r0]
+	ldr		r0,[r0]
 	cmp		r0,#1
 	adrl	r0,w_on
 	beq		8f

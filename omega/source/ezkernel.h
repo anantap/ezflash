@@ -81,6 +81,7 @@ extern u8 __attribute__((aligned(4)))GAMECODE[4];
 
 extern u16 gl_reset_on;
 extern u16 gl_rts_on;
+extern u16 gl_resume;
 extern u16 gl_sleep_on;
 extern u16 gl_cheat_on;
 

@@ -2,6 +2,7 @@
 // screenshots. Linux, needs libmgba-dev.
 //   shot ROM SCRIPT OUTDIR
 // Script lines:  wait FRAMES | peek ADDR N (hex address, N words to stderr) | press KEY [FRAMES] | hold KEY | release | shot NAME
+//                 reset: switch off and on, saves kept
 //                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
 // Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM; SHOT_BANKS=1 also the Omega's
 // 64 KB pages of it, picked by writing to 0x9C00000 (save states live there).
@@ -103,6 +104,7 @@ int main(int argc, char **argv) {
 			for (int i = 0; i < (n ? n : 1); i++) fprintf(stderr, " %u", core->rawRead32(core, a + 4 * i, -1));
 			fprintf(stderr, "\n");
 		}
+		else if (!strcmp(cmd, "reset")) core->reset(core);
 		else if (!strcmp(cmd, "hold")) { held = keymask(arg); core->setKeys(core, held); }
 		else if (!strcmp(cmd, "release")) { held = 0; core->setKeys(core, 0); }
 		else if (!strcmp(cmd, "shot")) {

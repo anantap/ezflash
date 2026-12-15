@@ -52,6 +52,7 @@ static const Row rows[] = {
 	{ VALUE, S_NONE, "Slide", "LEFT  RIGHT" },
 	{ VALUE, S_NONE, "Jump a letter", "L  R" },
 	{ VALUE, S_NONE, "Open or play", "A" },
+	{ VALUE, S_NONE, "Resume save state", "SELECT" },
 	{ VALUE, S_NONE, "Play without add-ons", "SELECT + A" },
 	{ VALUE, S_NONE, "Back", "B" },
 	{ VALUE, S_NONE, "Settings", "START" },

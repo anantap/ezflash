@@ -5,6 +5,9 @@
 // The game is tiles and a see-through sprite, all moved by one frame counter,
 // also kept in EWRAM and VRAM: after a load everything must be back where it
 // was at the save, and counting on.
+// IN_ROM (the resume-* ROMs): the patch stays in ROM, as on the cart, with
+// RTS_resume set by build.sh. SELECT held at the start does what the kernel does
+// to resume: marks the save state. UP held: no sound timer is ever started.
 #include <stdint.h>
 #include <string.h>
 
@@ -51,15 +54,25 @@ int main(void) {
 	R16(0x08) = 0x1C00;                        // BG0: map at 0xE000
 	R16(0x50) = 0x0140; R16(0x52) = 0x0808;    // the sprite blends with BG0
 
+	int keys = ~R16(0x130);
+#ifdef IN_ROM
+	if (keys & 4) {
+		*(vu16 *)0x09C00000 = 0xA0;
+		*(volatile uint8_t *)0x0E00FFE0 = 'R';
+		*(vu16 *)0x09C00000 = 0;
+	}
+	*(vu32 *)0x03007FFC = (uint32_t)RTS_irq;
+#else
 	memcpy(COPY, RTS_ReplaceIRQ_start, RTS_ReplaceIRQ_end - RTS_ReplaceIRQ_start);
 #ifndef QUICK
 	*(vu32 *)(COPY + (RTS_switch - RTS_ReplaceIRQ_start)) = 1;
 #endif
+	*(vu32 *)0x03007FFC = (uint32_t)(COPY + (RTS_irq - RTS_ReplaceIRQ_start));
+#endif
 	*(vu32 *)0x03007FE0 = 0;
 	*(vu32 *)0x03007FF4 = (uint32_t)vblank;
-	*(vu32 *)0x03007FFC = (uint32_t)(COPY + (RTS_irq - RTS_ReplaceIRQ_start));
 	R16(4) = 8; R16(0x200) = 1; R16(0x208) = 1;
 	R16(0) = 0x1140;                           // mode 0, BG0, sprites
 	uint32_t seen = 0;
-	for (;;) { if (seen != frames) seen = frames; }
+	for (;;) { if (frames == 50 && !(keys & 64)) *(vu32 *)0x04000100 = 0x0080FD00; if (seen != frames) seen = frames; }
 }

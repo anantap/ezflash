@@ -8,6 +8,7 @@ typedef struct {
 	int recent;      // 1: index is a line of the recently played list (p_recently_play)
 	int index;       // otherwise pFilename_buffer[index], in the folder put in path
 	int clean;       // SELECT + A: start without add-ons, this once
+	int resume;      // SELECT: load its save state once it runs
 	int keyL;        // L was held (L + A)
 } BrowsePick;
 
