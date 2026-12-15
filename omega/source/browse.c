@@ -86,23 +86,57 @@ static const char *top_name(int i, char *buf, int size)
 	}
 }
 static int recent_mode(void) { int j; return g_for >= 0 && top_kind(g_for, &j) == T_RECENT; }
+
+// In Recently played a game's folder stands over its name when it adds to it:
+// "Zelda" over "The Minish Cap". Not a folder that only sorts (a genre, a
+// system, two series together as "Mario & Wario"), nor one the name already
+// mentions ("Spider-Man", "Spider-Man 2").
+static int sorts_only(const char *w, int n)
+{
+	static const char *const words[] = { "action", "platform", "platformer", "platformers", "adventure", "arcade",
+		"fighting", "fighters", "homebrew", "puzzle", "puzzles", "rpg", "rpgs", "racing", "shooter", "shooters",
+		"sport", "sports", "strategy", "tactics", "simulation", "sim", "music", "party", "kids", "games", "game",
+		"roms", "rom", "gba", "gbc", "gb", "nes", "advance", "color", "boy", "favorites", "favourites", "new",
+		"misc", "other", "others", "various", "demos", "demo", "hacks", "translations", "and", 0 };
+	for (int i = 0; words[i]; i++) if ((int)strlen(words[i]) == n && !strncasecmp(words[i], w, n)) return 1;
+	return 0;
+}
+static int in_name(const char *w, int n, const char *name)
+{
+	for (; *name; name++) if (!strncasecmp(name, w, n)) return 1;
+	return 0;
+}
+static int folder_adds(const char *d, int n, const char *name)
+{
+	int adds = 0;
+	if (memchr(d, '&', n)) return 0;
+	for (int i = 0; i < n; ) {
+		int j = i;
+		while (j < n && d[j] != ' ' && d[j] != '-' && d[j] != ',') j++;
+		if (j > i && !sorts_only(d + i, j - i)) {
+			adds = 1;
+			if (j - i > 3 && in_name(d + i, j - i, name)) return 0;
+		}
+		i = j + 1;
+	}
+	return adds && !(n == (int)strlen(name) && !strncasecmp(d, name, n));
+}
+
 static const char *game_name(int i, char *buf, int size)
 {
-	if (recent_mode()) {                       // "folder - game": the folder goes on a line of its own
-		const char *p = (char *)p_recently_play[i], *file = base_name(p), *d = file - 1;
-		int n = 0;
-		while (d > p && d[-1] != '/') d--;
-		if (d > p && file - 1 > d) {
-			n = file - 1 - d;
-			if (n > 40) n = 40;
-			memcpy(buf, d, n);
-			memcpy(buf + n, " - ", 3);
-			n += 3;
-		}
-		ui_display_name(file, buf + n, size - n);
-		if (n && n - 3 == (int)strlen(buf + n) && !memcmp(buf, buf + n, n - 3)) buf[n - 3] = 0;   // Splinter Cell/Splinter Cell: once
+	if (!recent_mode()) {
+		ui_display_name((char *)pFilename_buffer[i].filename, buf, size);
+		return buf;
 	}
-	else ui_display_name((char *)pFilename_buffer[i].filename, buf, size);
+	const char *p = (char *)p_recently_play[i], *file = base_name(p), *d = file - 1;
+	ui_display_name(file, buf, size);
+	while (d > p && d[-1] != '/') d--;
+	int n = d > p ? file - 1 - d : 0;
+	if (n > 0 && n <= 40 && folder_adds(d, n, buf)) {       // "folder - game": rule.c puts them on two lines
+		memcpy(buf, d, n);
+		memcpy(buf + n, " - ", 3);
+		ui_display_name(file, buf + n + 3, size - n - 3);
+	}
 	return buf;
 }
 
