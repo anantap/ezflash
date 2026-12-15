@@ -47,6 +47,10 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 
 - **Recently played** is the first folder; a folder's own games show under its
   name, its subfolders beside it.
+- In Recently played a game's folder stands over its name ("Homebrew" over
+  "Starfield Shooter"), so a short name in a series folder still says what it
+  is. A name too wide for one line (200 px) goes over two: at its " - ", or
+  else at the space nearest the middle.
 - It opens where you left off: in the folder of the game played last, on that
   game (also after **Quit to menu** in a game, which restarts the kernel).
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
@@ -60,8 +64,8 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 - Each frame of sliding is drawn a few rows at a time in the GBA's fast
   internal RAM and copied to the screen, top to bottom ahead of the LCD, so
   nothing tears. The text code runs from that RAM too. In the emulator, at a
-  real cart's memory timings, a frame of sliding takes at most 180 of the 228
-  scanlines a frame has (games; folders 154), so it stays at 60 fps. Moving
+  real cart's memory timings, a frame of sliding takes at most 186 of the 228
+  scanlines a frame has (games; folders 123), so it stays at 60 fps. Moving
   between the scales redraws only the blue squares. Presses are caught in the
   VBlank interrupt, so a slower frame can't drop one. `sim/perf.sh` measures it.
 - Sliding eases on a spring (a soft start, no snap at the end), and holding

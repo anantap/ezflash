@@ -39,11 +39,11 @@ u32 Check_file_type(TCHAR *pfilename);
 #define DOT_ABOVE   37     // 8 px over the folder names
 #define DOT_BELOW   125    // 8 px under the game names
 #define BAND_Y      32     // what is drawn each frame: under the top line ...
-#define BAND_H      96     // ... to just under the lower dot
+#define BAND_H      112    // ... to just under the lower dot, below a second line
 #define BAND_MID    80     // folders above, games below: each half redraws on its own
 #define GAMES_Y     96     // the games names fade in below this (the centre line ends here)
 #define FADE_Y      40
-#define FADE_H      80
+#define FADE_H      96
 
 enum { T_RECENT, T_SELF, T_DIR };
 
@@ -51,6 +51,7 @@ static TCHAR br_path[MAX_path_len] = "/";
 static int has_recent, has_self, loaded;
 static int dir_sel, game_sel, row;             // row 0: folders, 1: games
 static s32 dir_pos, game_pos, dir_vel, game_vel;   // where each scale is, and how fast it moves
+static int dot_low = DOT_BELOW;                // the lower square: further down under two lines
 static int dot = 0;                            // 0 above (folders) .. 16 below (games)
 static int g_for = -1, g_count, g_has_dirs, g_wait;
 static int reading, r_count;                   // a folder open in dir, being read for g_for; how many so far
@@ -87,7 +88,20 @@ static const char *top_name(int i, char *buf, int size)
 static int recent_mode(void) { int j; return g_for >= 0 && top_kind(g_for, &j) == T_RECENT; }
 static const char *game_name(int i, char *buf, int size)
 {
-	if (recent_mode()) ui_display_name(base_name((char *)p_recently_play[i]), buf, size);
+	if (recent_mode()) {                       // "folder - game": the folder goes on a line of its own
+		const char *p = (char *)p_recently_play[i], *file = base_name(p), *d = file - 1;
+		int n = 0;
+		while (d > p && d[-1] != '/') d--;
+		if (d > p && file - 1 > d) {
+			n = file - 1 - d;
+			if (n > 40) n = 40;
+			memcpy(buf, d, n);
+			memcpy(buf + n, " - ", 3);
+			n += 3;
+		}
+		ui_display_name(file, buf + n, size - n);
+		if (n && n - 3 == (int)strlen(buf + n) && !memcmp(buf, buf + n, n - 3)) buf[n - 3] = 0;   // Splinter Cell/Splinter Cell: once
+	}
 	else ui_display_name((char *)pFilename_buffer[i].filename, buf, size);
 	return buf;
 }
@@ -117,6 +131,7 @@ static int is_dir(FILINFO *fi) { return fi->fattrib == AM_DIR || fi->fattrib == 
 // Reads the current folder: its subfolders, and whether it holds games.
 static void read_level(void)
 {
+	rule_forget(0); rule_forget(1);
 	if (reading) { f_closedir(&dir); reading = 0; }
 	folder_total = 0;
 	has_self = 0;
@@ -154,6 +169,7 @@ static void read_start(int i)
 	TCHAR p[MAX_path_len];
 	if (reading) { f_closedir(&dir); reading = 0; }
 	g_count = r_count = 0;
+	rule_forget(1);
 	g_has_dirs = 0;
 	g_for = i;
 	if (top_kind(i, &j) == T_RECENT) {
@@ -172,6 +188,7 @@ static void read_finish(void)
 	f_closedir(&dir);
 	reading = 0;
 	g_count = r_count;
+	rule_forget(1);
 	for (int i = 0; i < g_count; i++) {
 		if (order[i] == i) continue;
 		memcpy(&pFilename_temp, &pFilename_buffer[i], sizeof(FM_FILE_FS));
@@ -291,6 +308,7 @@ static void draw_top(void)
 // After another screen: clear what the band doesn't cover, then the top line.
 static void draw_all(void)
 {
+	rule_forget(0); rule_forget(1);
 	ui_bg(0, 0, UI_W, UI_H);
 	ui_present_all();
 #ifdef EZ_PERF
@@ -309,10 +327,12 @@ static void draw_strips(int y0, int y1)
 			ui_label(UI_CX, GAME_BASE, recent_mode() ? gl_no_game_played : "No games", UI_MUTE, 1);
 		rule_line(LINE_Y, LINE_H);
 		rule_dot(DOT_ABOVE, 16 - dot);
-		rule_dot(DOT_BELOW, dot);
+		rule_dot(dot_low, dot);
 		ui_strip_end();
 	}
 }
+
+static int dot_moves;                          // the lower square is on its way: draw on
 
 // part: 1 redraws the folder half, 2 the games half, 4 only the strips with
 // the blue squares (while one fades into the other)
@@ -322,13 +342,19 @@ static void draw_band(int part)
 	RuleScale low = { g_count, game_sel, game_pos, game_name };
 	int games = g_for == dir_sel && g_count;
 	if (part & 1) rule_layout(0, &top, DIR_BASE, DIR_TICKS, 1);
-	if (part & 2) rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
+	if (part & 2) {
+		rule_split = recent_mode();
+		rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
+		int to = DOT_BELOW + (rule_two_lines(1) ? 16 : 0);
+		dot_low += dot_low < to ? 2 : dot_low > to ? -2 : 0;
+		dot_moves = dot_low != to;
+	}
 	if (part & 3) {
 		int y0 = part & 1 ? BAND_Y : BAND_MID, y1 = part & 2 ? BAND_Y + BAND_H : BAND_MID;
 		draw_strips(y0, y1);
 	}
 	if ((part & 5) == 4) draw_strips(DOT_ABOVE & ~7, (DOT_ABOVE & ~7) + UI_STRIP_H);
-	if ((part & 6) == 4) draw_strips(DOT_BELOW & ~7, (DOT_BELOW & ~7) + UI_STRIP_H);
+	if ((part & 6) == 4) draw_strips((dot_low - 2) & ~7, ((dot_low + 2) & ~7) + UI_STRIP_H);
 }
 
 // ---- input -------------------------------------------------------------------------
@@ -487,9 +513,9 @@ static void perf_note(void)
 	shown_f = f; shown_l = l;
 	char t[48];
 	sprintf(t, "FRAME %lu/228   FOLDER %lu MS", (unsigned long)f, (unsigned long)(l * 734 / 10000));
-	ui_bg(0, 136, UI_W, UI_H - 136);
-	ui_label(UI_CX, 152, t, UI_MUTE, 1);
-	ui_present(0, 136, UI_W, UI_H - 136);
+	ui_bg(0, 144, UI_W, UI_H - 144);
+	ui_label(UI_CX, 156, t, UI_MUTE, 1);
+	ui_present(0, 144, UI_W, UI_H - 144);
 #endif
 }
 #endif
@@ -626,6 +652,7 @@ void browse(TCHAR *path, BrowsePick *pick)
 		if (!g_count) row = 0;
 
 		int part = rule_spring(&dir_pos, &dir_vel, dir_sel) | rule_spring(&game_pos, &game_vel, game_sel) << 1;
+		if (dot_moves) part |= 2;
 		int t = row ? 16 : 0;
 		if (dot != t) { dot += dot < t ? 1 : -1; part |= 4; }      // about 0.25 s from one to the other
 		// the arrows only move the scales and the square, drawn above as they move

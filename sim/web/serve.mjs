@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { execSync } from 'node:child_process';
+import { gzipSync } from 'node:zlib';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,8 +42,11 @@ createServer(async (req, res) => {
   try {
     if (!file) throw 0;
     await stat(file);
+    let body = await readFile(file);
+    // the preview kernel is mostly padding: a tenth of the size over a slow link
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { body = gzipSync(body); head['Content-Encoding'] = 'gzip'; }
     res.writeHead(200, { ...head, 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(await readFile(file));
+    res.end(body);
   } catch {
     res.writeHead(404, head);
     res.end(path === '/omega.gba' ? 'No preview kernel: run tools/build.sh omega sim first.' : 'Not found');
