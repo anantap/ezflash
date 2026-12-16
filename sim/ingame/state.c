@@ -6,8 +6,9 @@
 // also kept in EWRAM and VRAM: after a load everything must be back where it
 // was at the save, and counting on.
 // IN_ROM (the resume-* ROMs): the patch stays in ROM, as on the cart, with
-// RTS_resume set by build.sh. SELECT held at the start does what the kernel does
-// to resume: marks the save state. UP held: no sound timer is ever started.
+// RTS_resume set by build.sh; SELECT held at the start resumes, else that is
+// marked as done. UP held: no sound timer is ever started.
+// WAIT: the state is saved while the game waits in the BIOS, and loaded while not.
 #include <stdint.h>
 #include <string.h>
 
@@ -101,16 +102,13 @@ int main(void) {
 
 	int keys = ~R16(0x130);
 #ifdef IN_ROM
-	if (keys & 4) {
-		*(vu16 *)0x09C00000 = 0xA0;
-		*(volatile uint8_t *)0x0E00FFE0 = 'R';
-		*(vu16 *)0x09C00000 = 0;
-	}
 	*(vu32 *)0x03007FFC = (uint32_t)RTS_irq;
+#ifndef BOTH
+	*(vu32 *)0x03007FE4 = keys & 4 ? 0 : 0x80000000;
+#endif
 #ifdef BOTH
 	if (keys & 4) *(vu32 *)0x03007FFC = (uint32_t)RTS_only_irq;
 	*(vu16 *)0x09C00000 = 0xA0;                // as the kernel does when it starts a game
-	*(volatile uint8_t *)0x0E00FFE0 = 0;
 	rts_layout((volatile unsigned char *)0x0E000000, !(keys & 4));
 	*(vu16 *)0x09C00000 = 0;
 #endif
@@ -128,6 +126,9 @@ int main(void) {
 	uint32_t seen = 0;
 #ifdef SOUND
 	keys = 64;
+#endif
+#ifdef WAIT                                  // half the time in the BIOS until the next frame, as games wait, half not
+	for (;;) if (frames / 256 & 1) __asm__ volatile ("swi 0x050000" ::: "r0", "r1", "r2", "r3", "r12", "lr", "memory");
 #endif
 	for (;;) { if (frames == 50 && !(keys & 64)) *(vu32 *)0x04000100 = 0x0080FD00; if (seen != frames) seen = frames; }
 }

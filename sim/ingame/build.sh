@@ -24,6 +24,8 @@ resume-quick state gba_rts_only -DQUICK -DIN_ROM
 sound-test state gba_rts_patch -DIN_ROM -DSOUND
 sound-quick state gba_rts_only -DQUICK -DIN_ROM -DSOUND
 layout-test state gba_rts_patch+gba_rts_only -DBOTH -DIN_ROM
+wait-test state gba_rts_patch -DWAIT
+wait-quick state gba_rts_only -DQUICK -DWAIT
 T
 # what GBApatch.c writes into the patch, here into the ROM
 poke() { # ROM, symbol

@@ -156,10 +156,11 @@ resume_no:
 	ldr 		pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine									
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@; Resume (SELECT in the browser): the kernel sets RTS_resume, and a mark in the
-@; save state itself. The game starts as always, until its sound timer runs (a
-@; state can't hold how that is set) or 5 seconds at most; then the state loads.
-@; The mark goes first, so it loads once, also after a reset inside the game.
+@; Resume (SELECT in the browser): the kernel sets RTS_resume. The game starts as
+@; always, until its sound timer runs (a state can't hold how that is set) or 5
+@; seconds at most; then the state loads, and call_Load notes at 0x3007FE4 that
+@; it has. Nothing is written to SRAM: a write there makes the cart copy the state
+@; to the SD card again, and reading it meanwhile damaged both.
 resume_wait:
 	ldr		r1,[r0,#-0x1C]		@; frames so far, at 0x3007FE4; below 0: done
 	adds	r1,r1,#1
@@ -174,20 +175,7 @@ resume_wait:
 	tst		r2,#0x80
 	cmpeq	r1,#0x130
 	blt		resume_no
-	mov		r1,#0x80000000
-	str		r1,[r0,#-0x1C]
-	stmfd	sp!,{r0,lr}
-	mov		r0,#0xA0
-	bl		SetRampage
-	ldr		r2,=0x0E00FFE0
-	ldrb	r3,[r2]
-	strb	r0,[r2]
-	cmp		r3,#'R'
-	beq		call_Load
-	mov		r0,#0
-	bl		SetRampage
-	ldmfd	sp!,{r0,lr}
-	b		resume_no
+	b		call_Load
 RTS_resume:
 	.word 0
 reset_now:
@@ -546,7 +534,11 @@ pressdown:						@; until it is let go
 	cmp		r11,r0
 	movge	r11,#0				@; round to the first
 	b		begin_show
-2:	cmp		r8,#1				@;A
+2:	cmp		r10,#1				@; anything else uses SRAM, also going back to the game:
+	ble		3f					@; not while the cart copies from it
+	bl		igm_tick
+	b		2b
+3:	cmp		r8,#1				@;A
 	beq		A_pressed
 	cmp		r8,#2				@;B 
 	beq		b_pressed_quit
@@ -554,7 +546,7 @@ pressdown:						@; until it is let go
 A_pressed:	
 	cmp		r11,#1
 	blt		b_pressed_quit		@; Return to game
-	beq		call_Quit	
+	beq		reset_now	
 	cmp		r11,#4
 	beq		call_Cheat
 	ldr		r0,RTS_switch	@; Save state is off: neither does anything
@@ -563,11 +555,6 @@ A_pressed:
 	cmp		r11,#2
 	bne		call_Load
 	b		call_Save
-call_Quit:						@; after a save only once the counter is through
-	cmp		r10,#1
-	ble		reset_now
-	bl		igm_tick
-	b		call_Quit
 	@;-------------------------------------
 @;ingamemenu_exit:
 b_pressed_quit:	
@@ -657,6 +644,10 @@ call_Save:						@; and back to the menu, which then says Saved
 	NOP
 	mov		r6,sp
 	stmia r7!,{r6,lr}	
+	mov		r1,#0xD3			@; and the stack of the BIOS: a game mostly waits for the next
+	msr		cpsr_cf,r1			@; frame in there, and goes on with what is on it
+	NOP
+	str		sp,[r7,#-0xC]		@; offset 0x2C
 	
 	msr 	cpsr_cf,r0	;@return IRQ mode	
 	NOP
@@ -767,6 +758,13 @@ register_list_end:
 	ldmia	r7!,{r2}			@;r7=0x2C
 	msr		SPSR_cxsf,r2	@;restore SPSR_irq  
 
+	ldr		r3,[r7]				@; the stack of the BIOS, 0x2C: loading while the game was
+	mov		r1,#0xD3			@; not waiting restarted it. Older states have no such value
+	msr		cpsr_cf,r1			@; there: only one near where it is now
+	NOP
+	eor		r2,r3,sp
+	cmp		r2,#0x100
+	movlo	sp,r3
 	mov		r1, #0xDF		  @;Switch to systme Mode
 	msr		cpsr_cf, r1
 	NOP
@@ -801,6 +799,8 @@ spin3_load:
 	ldrh	r1,[r12,#0x76]
 	strh	r1,[r0,#0xD2]
 	ldmia r12!,{r4-r11,sp,lr}
+	mov		r1,#0x80000000		@; loaded: resume_wait is done
+	str		r1,[r0,#-0x1C]
 	
 	ldr 	pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine		
 
@@ -1003,8 +1003,8 @@ igm_right_at:
 
 @; On the right of Save state (r5: its top): Off, or by r10 nothing (0), Saved
 @; (1) or Saving with the seconds still to wait (seconds << 8 | frames).
-igm_status:
-	stmfd	sp!,{r4-r6,lr}
+igm_status:						@; few registers: below 0x3007EFC are the sound DMAs
+	stmfd	sp!,{r6,lr}
 	ldr		r0,RTS_switch
 	cmp		r0,#1
 	blne	igm_on_off
@@ -1014,7 +1014,7 @@ igm_status:
 	bne		1f
 	cmp		r10,#1
 	bleq	igm_right
-	ldmfd	sp!,{r4-r6,pc}
+	ldmfd	sp!,{r6,pc}
 1:	adrl	r0,w_saving
 	mov		r1,#(202-w_saving_w)
 	bl		igm_right_at
@@ -1028,7 +1028,7 @@ igm_status:
 	mov		r1,#210
 	mov		r0,#1
 	bleq	igm_digit
-3:	ldmfd	sp!,{r4-r6,pc}
+3:	ldmfd	sp!,{r6,pc}
 
 @; digit r0 at x r1 in the row at r5: 3 x 5 squares of 2 pixels
 igm_digit:

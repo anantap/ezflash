@@ -5,6 +5,7 @@
 //                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
 // Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM; SHOT_BANKS=1 also the Omega's
 // 64 KB pages of it, picked by writing to 0x9C00000 (save states live there).
+//   bankload FILE : a save state into the Omega's pages
 // Keys: A B SELECT START RIGHT LEFT UP DOWN R L (hold combines: hold L+START)
 #include <mgba/core/core.h>
 #include <mgba/core/config.h>
@@ -30,6 +31,24 @@ static int keymask(const char *s) {
 static unsigned char banks[16][0x10000];
 static int bank;
 static void (*store16)(struct ARMCore *, uint32_t, int16_t, int *);
+// After a write to a state's pages (0x40..0xA0) the cart copies them to the SD
+// card by itself, for seconds. SRAM used meanwhile came out damaged, on the card
+// and in the game: "clash N" at the end counts the frames where that happens.
+// A pause of up to 40 frames is still the same save.
+static long now, rts_write = -100000, clashes, clash_at = -1;
+static uint32_t (*load8)(struct ARMCore *, uint32_t, int *);
+static void (*store8)(struct ARMCore *, uint32_t, int8_t, int *);
+static void sram_used(void) {
+	if (now - rts_write > 40 && now - rts_write < 590 && clash_at != now) { clashes++; clash_at = now; }
+}
+static uint32_t load8_banks(struct ARMCore *cpu, uint32_t a, int *cycles) {
+	if (a >> 24 == 0xE) sram_used();
+	return load8(cpu, a, cycles);
+}
+static void store8_banks(struct ARMCore *cpu, uint32_t a, int8_t v, int *cycles) {
+	if (a >> 24 == 0xE) { sram_used(); if (bank >= 4 && bank <= 10) rts_write = now; }
+	store8(cpu, a, v, cycles);
+}
 static void store16_banks(struct ARMCore *cpu, uint32_t a, int16_t v, int *cycles) {
 	if (a == 0x09C00000) {
 		unsigned char *sram = ((struct GBA *)cpu->master)->memory.savedata.data;
@@ -61,6 +80,7 @@ static void wav_close(void) {
 	fclose(wav); wav = 0;
 }
 static void frame(struct mCore *core) {
+	now++;
 	core->runFrame(core);
 	struct blip_t *l = core->getAudioChannel(core, 0), *r = core->getAudioChannel(core, 1);
 	for (int n; (n = blip_samples_avail(l)) > 0; ) {
@@ -95,6 +115,8 @@ int main(int argc, char **argv) {
 		GBASavedataInitSRAM512(&((struct GBA *)core->board)->memory.savedata);
 		store16 = cpu->memory.store16;
 		cpu->memory.store16 = store16_banks;
+		load8 = cpu->memory.load8; cpu->memory.load8 = load8_banks;
+		store8 = cpu->memory.store8; cpu->memory.store8 = store8_banks;
 	}
 	FILE *sc = fopen(argv[2], "r");
 	char line[256]; int held = 0;
@@ -132,9 +154,24 @@ int main(int argc, char **argv) {
 			for (int i = 0; i < (n ? n : 1); i++) fprintf(stderr, " %u", core->rawRead32(core, a + 4 * i, -1));
 			fprintf(stderr, "\n");
 		}
+		else if (!strcmp(cmd, "until")) {
+			// until ADDR N: run until the word at ADDR (hex) is N or more, a minute at most
+			uint32_t a = strtoul(arg, 0, 16);
+			for (int i = 0; i < 3600 && core->rawRead32(core, a, -1) < (uint32_t)n; i++) frame(core);
+		}
 		else if (!strcmp(cmd, "wav")) { char path[512]; snprintf(path, sizeof path, "%s/%s.wav", argv[3], arg); wav_open(path); }
 		else if (!strcmp(cmd, "wavend")) wav_close();
-		else if (!strcmp(cmd, "reset")) core->reset(core);
+		else if (!strcmp(cmd, "banksave")) {
+			// banksave FILE: those pages as the cart would leave them on the SD card
+			memcpy(banks[bank], ((struct GBA *)core->board)->memory.savedata.data, 0x10000);
+			FILE *f = fopen(arg, "wb"); fwrite(banks[4], 1, 7 * 0x10000, f); fclose(f);
+		}
+		else if (!strcmp(cmd, "bankload")) {
+			// bankload FILE: a save state file (7 pages of 64 KB) into pages 0x40..0xA0
+			FILE *f = fopen(arg, "rb");
+			if (f) { for (int i = 4; i < 11; i++) if (fread(banks[i], 1, 0x10000, f) != 0x10000) break; fclose(f); }
+		}
+		else if (!strcmp(cmd, "reset")) { core->reset(core); rts_write = -100000; }    // the kernel, and time, in between
 		else if (!strcmp(cmd, "hold")) { held = keymask(arg); core->setKeys(core, held); }
 		else if (!strcmp(cmd, "release")) { held = 0; core->setKeys(core, 0); }
 		else if (!strcmp(cmd, "shot")) {
@@ -150,6 +187,7 @@ int main(int argc, char **argv) {
 			printf("%s\n", path);
 		}
 	}
+	if (getenv("SHOT_BANKS")) fprintf(stderr, "clash %ld\n", clashes);
 	core->deinit(core);
 	return 0;
 }

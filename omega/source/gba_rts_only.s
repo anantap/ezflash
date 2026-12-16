@@ -124,10 +124,11 @@ resume_no:
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-@; Resume (SELECT in the browser): the kernel sets RTS_only_resume, and a mark in the
-@; save state itself. The game starts as always, until its sound timer runs (a
-@; state can't hold how that is set) or 5 seconds at most; then the state loads.
-@; The mark goes first, so it loads once, also after a reset inside the game.
+@; Resume (SELECT in the browser): the kernel sets RTS_resume. The game starts as
+@; always, until its sound timer runs (a state can't hold how that is set) or 5
+@; seconds at most; then the state loads, and call_Load notes at 0x3007FE4 that
+@; it has. Nothing is written to SRAM: a write there makes the cart copy the state
+@; to the SD card again, and reading it meanwhile damaged both.
 resume_wait:
 	ldr		r1,[r0,#-0x1C]		@; frames so far, at 0x3007FE4; below 0: done
 	adds	r1,r1,#1
@@ -142,20 +143,7 @@ resume_wait:
 	tst		r2,#0x80
 	cmpeq	r1,#0x130
 	blt		resume_no
-	mov		r1,#0x80000000
-	str		r1,[r0,#-0x1C]
-	stmfd	sp!,{r0,lr}
-	mov		r0,#0xA0
-	bl		SetRampage
-	ldr		r2,=0x0E00FFE0
-	ldrb	r3,[r2]
-	strb	r0,[r2]
-	cmp		r3,#'R'
-	beq		call_Load
-	mov		r0,#0
-	bl		SetRampage
-	ldmfd	sp!,{r0,lr}
-	b		resume_no
+	b		call_Load
 	.ltorg
 RTS_only_resume:
 	.word 0
@@ -311,6 +299,10 @@ wram_2000000:
 	NOP
 	mov		r6,sp
 	stmia r7!,{r6,lr}	
+	mov		r1,#0xD3		@; and the stack of the BIOS: a game mostly waits for the next
+	msr		cpsr_cf,r1		@; frame in there, and goes on with what is on it
+	NOP
+	str		sp,[r7,#-0x2C]	@; offset 0x2C
 	
 	msr 	cpsr_cf,r0	;@return IRQ mode	
 	NOP
@@ -425,6 +417,8 @@ errorRTS:
 	mov 	r0,#0x0
 	bl 		SetRampage		
 	ldmfd		sp!,{r0-r3,lr}
+	mov 		r1,#0x80000000			@; no state: resume_wait is done too
+	str 		r1,[r0,#-0x1C]
 	ldr 		pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine		
 @;===================================================	
 @;===================================================	
@@ -543,6 +537,13 @@ register_list_end:
 	ldmia	r7!,{r2}			@;r7=0x2C
 	msr		SPSR_cxsf,r2	@;restore SPSR_irq  
 
+	ldr		r3,[r7]			@; the stack of the BIOS, 0x2C: loading while the game was
+	mov		r1,#0xD3		@; not waiting restarted it. Older states have no such value
+	msr		cpsr_cf,r1		@; there: only one near where it is now
+	NOP
+	eor		r2,r3,sp
+	cmp		r2,#0x100
+	movlo	sp,r3
 	mov		r1, #0xDF		  @;Switch to systme Mode
 	msr		cpsr_cf, r1
 	NOP
@@ -570,7 +571,9 @@ register_list_end:
 	adrl	r12, spend_0x80
 	ldr		r12,[r12] 
 	ldmia r12!,{r4-r11,sp,lr}
+	mov		r1,#0x80000000		@; loaded: resume_wait is done
 	mov 	r0,#0x04000000
+	str		r1,[r0,#-0x1C]
 	ldr 	pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine		
 
 	@;===================================================		

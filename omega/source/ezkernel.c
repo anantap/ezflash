@@ -1149,8 +1149,6 @@ re_showfile:
 						SetRampage(0xA0);
 						// as GBApatch_PSRAM picks between the menu and the quick keys
 						rts_layout((vu8*)SRAMSaver, gl_reset_on==1 || gl_sleep_on==1 || gl_cheat_on==1);
-						if(gl_resume)	// the mark resume_wait in gba_rts_patch.s looks for, once
-							*(vu8*)(SRAMSaver+0xFFE0) = 'R';
 						SetRampage(0x0);
 					}		
 						

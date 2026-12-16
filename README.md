@@ -61,8 +61,9 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
 - **SELECT** resumes: the game starts as always, and once its sound timer runs
   (5 seconds at most) the in-game menu's code loads the state, once. A state
   doesn't hold how that timer is set, so loading at power-on would cost the
-  sound. GBA games only, with Save state on. The kernel marks the state for it
-  in the cart's SRAM; `sim/ingame/state.sh` tests the rest in mGBA.
+  sound. GBA games only, with Save state on. Resuming only reads the state: a
+  write to the cart's SRAM would make it copy the state to the SD card again
+  while the game reads it. `sim/ingame/state.sh` tests it in mGBA.
 - Settings is one list, after Ukur's Setup screen: language, clock and date,
   game clock, the in-game add-ons (quit to menu, save state, sleep, patch engine), the
   sleep and menu key combinations, the buttons, and the version.
@@ -103,13 +104,12 @@ like B, goes back.
 **Cheats** only shows when the game has cheats, and A switches it On or Off.
 
 - **Save state** says Saving and counts down from 10, then Saved, and the menu
-  stays open; you can go back to the game meanwhile. The screen
-  goes dark for a moment near the end, while the game's picture is saved. With
+  stays open. Until Saved the other rows wait: they use the same memory the
+  cart is copying from. The screen goes dark for a moment near the end, while the game's picture is saved. With
   Save state off in Settings its row says Off.
 - **Wait for Saved before you switch off** (10 seconds with the quick keys, which
   show nothing). The cart copies a state from its SRAM to the SD card by itself
-  and can't say when it is done; the countdown is that wait. Quit to menu waits
-  for it too.
+  and can't say when it is done; the countdown is that wait.
 - A state saved with the quick keys loads from the menu and the other way
   round: the two keep the registers differently, and the kernel rewrites them
   (`rts_layout.h`) when Settings changed in between.

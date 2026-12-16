@@ -4,7 +4,7 @@ peek FRAMES 1
 hold L+R+SELECT
 wait 6
 release
-wait 300
+wait 700
 shot 1saved
 peek FRAMES 1
 wait 200
