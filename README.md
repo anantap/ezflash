@@ -102,12 +102,14 @@ Up / down choose (they wrap), A does it. It opens on **Return to game**, so A,
 like B, goes back.
 **Cheats** only shows when the game has cheats, and A switches it On or Off.
 
-- **Save state** says Saving, then Saved, and the menu stays open. The screen
+- **Save state** says Saving and counts down from 10, then Saved, and the menu
+  stays open; you can go back to the game meanwhile. The screen
   goes dark for a moment near the end, while the game's picture is saved. With
   Save state off in Settings its row says Off.
-- **Wait 10 seconds after saving before you switch off.** Saved means saved in
-  the cart's SRAM; the cart copies it to the SD card by itself, and can't say
-  when it is done. Quit to menu waits those 10 seconds when you have just saved.
+- **Wait for Saved before you switch off** (10 seconds with the quick keys, which
+  show nothing). The cart copies a state from its SRAM to the SD card by itself
+  and can't say when it is done; the countdown is that wait. Quit to menu waits
+  for it too.
 - A state saved with the quick keys loads from the menu and the other way
   round: the two keep the registers differently, and the kernel rewrites them
   (`rts_layout.h`) when Settings changed in between.

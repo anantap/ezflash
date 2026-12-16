@@ -111,13 +111,11 @@ RTS_irq:
 	bic 		r2,r2,#0x00FF0000
 	
 	@;check ingamemenu
-	adr 		r3,RTS_Reset_key 
-	ldr 		r3,[r3]
+	ldr		r3,RTS_Reset_key
 	cmp 		r2,r3		
 	bne			check_sleep	
 	@;----------------------
-	adrl		r12, spend_0x80
-	ldr			r12,[r12]
+	ldr		r12,spend_0x80
 	stmia		r12!,{r4-r11,sp,lr} @;0x0
 	mrs	 		r2,SPSR
 	stmia		r12!,{r2}       @;0x4
@@ -128,14 +126,12 @@ RTS_irq:
 	@;----------------------
 	@;check sleep
 check_sleep:
-	adr 		r3,RTS_Sleep_key 
-	ldr 		r3,[r3]
+	ldr		r3,RTS_Sleep_key
 	cmp 		r2,r3 			
 	beq 		sleep_now
 	
 	@;check cheat
-	adrl 		r2,CheatONOFF
-	ldr 		r2,[r2]
+	ldr		r2,CheatONOFF
 	ldr 		r2,[r2] @	
 	cmp 		r2,#1
 	bne 		nocheat
@@ -277,8 +273,7 @@ sleep_now:
 	str r1,[r0,#REG_IE]
 	mov r1,#0xC0000000		@;interrupt on start+sel
 	@;orr r1,r1,#0x000C0000
-	adr r2,RTS_Wakeup_key
-	ldr r2,[r2]
+	ldr		r2,RTS_Wakeup_key
 	MVN R2,R2
 	lsl	r2,r2,#0x10
 	orr r1,r1,r2
@@ -293,8 +288,7 @@ sleep_now:
 loop:
 	mov r0,#REG_BASE
 	ldr r1,[r0,#REG_P1]
-	adr r7,RTS_Wakeup_key
-	ldr r7,[r7]
+	ldr		r7,RTS_Wakeup_key
 	and r1,r1,r7
 	@;cmp r1,#0x000C
 	cmp r1,r7
@@ -388,45 +382,24 @@ SetRampage:
 @;	BX      LR
 @;------------------------------------------------------
 WriteSram: @;(u32 address, u8 *data, u32 size)
-	ADD 		R2,R2,R0
-	SUB 		R1,R1,R0
-wSram_loop1:
-	CMP     R0, R2
-	BNE     wSram_loop
-	BX      LR
-wSram_loop:
-	LDR     R3, [R1,R0]
-	STRB    R3, [R0],#1
-	LSR     R3, R3, #0x8
-	STRB    R3, [R0],#1
-	LSR     R3, R3, #0x8
-	STRB    R3, [R0],#1
-	LSR     R3, R3, #0x8
-	STRB    R3, [R0],#1	
-	B       wSram_loop1
+	add		r2,r2,r0
+1:	ldrh	r3,[r1],#2
+	strb	r3,[r0],#1
+	mov		r3,r3,lsr #8
+	strb	r3,[r0],#1
+	cmp		r0,r2
+	bne		1b
+	bx		lr
 @;------------------------------------------------------
 ReadSram: @;(u32 address, u8 *data, u32 size)
-	ADDS    R2, R2, R0
-	SUBS    R1, R1, R0
-rSram_loop1:
-	CMP     R0, R2
-	BNE     rSram_loop
-	BX      LR
-rSram_loop:
-	LDRB    R3, [R0]
-	LSL 		R4,R3,#0
-	LDRB    R3, [R0,#1]
-	LSL 		R5,R3,#8
-	ORR			R4,R5
-	LDRB    R3, [R0,#2]
-	LSL 		R5,R3,#16
-	ORR			R4,R5
-	LDRB    R3, [R0,#3]
-	LSL 		R5,R3,#24
-	ORR			R4,R5
-	STR     R4, [R1,R0]
-	ADDS    R0, #4
-	B       rSram_loop1
+	add		r2,r2,r0
+1:	ldrb	r3,[r0],#1
+	ldrb	r4,[r0],#1
+	orr		r3,r3,r4,lsl #8
+	strh	r3,[r1],#2			@; VRAM takes no single bytes
+	cmp		r0,r2
+	bne		1b
+	bx		lr
 @;------------------------------------------------------
 @; Copies r8 entries of state_pages from r7 on with r6, WriteSram or ReadSram.
 @; Without the stack, which is being overwritten when loading. Uses r0-r5, r9.
@@ -446,53 +419,26 @@ igm_pages:
 	bx		r9
 @;------------------------------------------------------
 backup_LCD:
-	stmfd	sp!,{r0-r7,lr}
-	mov 	r0,#0x20
-	bl 		SetRampage	
-	mov 	r0,#0x0E000000
-	mov 	r1,#0x6000000
-	mov 	r2,#0x10000		@;0x12C00
-	bl 		WriteSram   	@;(u32 address, u8 *data, u32 size)
-	mov 	r0,#0x30
-	bl 		SetRampage	
-	mov 	r0,#0x0E000000
-	ldr 	r1,=0x6010000
-	ldr 	r2,=0x2C00
-	bl 		WriteSram   	@;(u32 address, u8 *data, u32 size)
-	
-	ldmfd	sp!,{r0-r7,PC}
-
-@;------------------------------------------------------
+	stmfd	sp!,{r0-r9,lr}
+	adrl	r6,WriteSram
+	b		1f
 restore_LCD:			@; r6: the game DISPCNT, set once VRAM is back
-	stmfd	sp!,{r0-r7,lr}
+	stmfd	sp!,{r0-r9,lr}
 	mov		r3,#0x4000000
 	bic		r1,r6,#0x1F00		@; meanwhile its mode, layers off: only its backdrop
 	strh	r1,[r3]
-	mov 	r0,#0x20
-	bl 		SetRampage
-	mov r0,#0x0E000000
-	mov r1,#0x6000000
-	mov r2,#0x10000		@;0x12C00
-	bl  ReadSram    	@;(u32 address, u8 *data, u32 size)  
-	mov 	r0,#0x30
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	ldr r1,=0x6010000
-	ldr r2,=0x2C00
-	bl 	ReadSram   	 @;(u32 address, u8 *data, u32 size)
-
-
-	mov		r3,#0x4000000
-	strh	r6,[r3]
-	ldmfd	sp!,{r0-r7,PC}
+	adrl	r6,ReadSram
+1:	adrl	r7,lcd_pages
+	mov		r8,#2
+	bl		igm_pages
+	ldmfd	sp!,{r0-r9,pc}
+@;------------------------------------------------------
 @;------------------------------------------------------
 restore2_IO:        @; IOaddress, offset
-	LDRB    R3, [R1]
-	LSL 		R4,R3,#0
-	LDRB    R3, [R1,#1]
-	LSL 		R5,R3,#8
-	ORR			R4,R5
-	STRH    R4, [R0]
+	ldrb	r3,[r1]
+	ldrb	r4,[r1,#1]
+	orr		r3,r3,r4,lsl #8
+	strh	r3,[r0]
 	bx lr
 @;restore4_IO:        @; IOaddress, offset
 @;	LDRB    R3, [R1]
@@ -515,8 +461,7 @@ ingamemenu_now:
 	
 	mov 	r7,#0x4000000
 	add 	r1,r7,#REG_SOUND1CNT_L
-	adrl	r11, spend_0x80
-	ldr		r11,[r11]  		
+	ldr		r11,spend_0x80
 	add		r11,#0x40     @;0x3007EC0
   
 	add   r3,r11,#0x32 	@; IO 0x60-0x90 offset 0x100-130
@@ -568,7 +513,7 @@ loopbak:
 	bl		igm_mode3
 @; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
 	mov		r11,#0				@; the row the square is on: Return to game
-	mov		r10,#0				@; what Save state says on the right: nothing yet
+	mov		r10,#0				@; nothing saved yet (igm_status)
 igm_show:						@; from a dark screen with its layers off
 	bl		igm_draw
 	ldr  	r6,=0x403 		@;MODE_3 | BG2_ENABLE
@@ -579,37 +524,31 @@ igm_show:						@; from a dark screen with its layers off
 	b		waitSeletc
 begin_show:
 	bl		igm_draw
-waitSeletc:
-	ldr		r0,=0x3FF		@;No key press
-	ldr		r8,=0x4000130
-	ldrh	r9,[r8]
-	cmp		r9,r0
-	beq		waitSeletc	
-pressdown:
-	mov		r12,r9
-	ldrh	r9,[r8]
-	cmp		r9,r0
+waitSeletc:						@; a frame at a time, for the counter
+	bl		igm_tick
+	bl		igm_keys
+	beq		waitSeletc
+	mov		r8,r0
+pressdown:						@; until it is let go
+	bl		igm_tick
+	bl		igm_keys
 	bne		pressdown
 
 	bl		igm_count			@; r0: rows
-	ldr		r1,=0x3BF		@;up
-	cmp		r12,r1
+	cmp		r8,#0x40			@;up
 	bne		1f
 	subs	r11,r11,#1
 	addlt	r11,r11,r0			@; round to the last
 	b		begin_show
-1:	ldr		r1,=0x37F		@;down
-	cmp		r12,r1
+1:	cmp		r8,#0x80			@;down
 	bne		2f
 	add		r11,r11,#1
 	cmp		r11,r0
 	movge	r11,#0				@; round to the first
 	b		begin_show
-2:	ldr		r1,=0x3FE		@;A
-	cmp		r12,r1
+2:	cmp		r8,#1				@;A
 	beq		A_pressed
-	ldr		r1,=0x3FD		@;B 
-	cmp		r12,r1
+	cmp		r8,#2				@;B 
 	beq		b_pressed_quit
 	b		waitSeletc
 A_pressed:	
@@ -618,23 +557,17 @@ A_pressed:
 	beq		call_Quit	
 	cmp		r11,#4
 	beq		call_Cheat
-	adrl	r0,RTS_switch		@; Save state is off: neither does anything
-	ldr		r0,[r0]
+	ldr		r0,RTS_switch	@; Save state is off: neither does anything
 	cmp		r0,#1
 	bne		waitSeletc
 	cmp		r11,#2
 	bne		call_Load
 	b		call_Save
-call_Quit:						@; the cart copies a state from its SRAM to the card by
-	cmp		r10,#0				@; itself, and can't say when it is done: after a save,
-	beq		reset_now			@; 10 seconds more, or the file would be half the old one
-	adrl	r10,w_saving
-	bl		igm_draw
-	mov		r4,#600
-1:	bl		igm_frame
-	subs	r4,r4,#1
-	bne		1b
-	b		reset_now
+call_Quit:						@; after a save only once the counter is through
+	cmp		r10,#1
+	ble		reset_now
+	bl		igm_tick
+	b		call_Quit
 	@;-------------------------------------
 @;ingamemenu_exit:
 b_pressed_quit:	
@@ -642,7 +575,8 @@ b_pressed_quit:
 	mov		r0,#0				@; the menu fades out
 	mov		r1,#2
 	bl		igm_fade
-	bl 		restore_LCD			@; puts Displaly Control back too
+	bl 		restore_LCD
+	strh	r6,[r7]				@; Displaly Control
 	mov		r0,#16				@; the game fades in
 	mvn		r1,#1
 	bl		igm_fade
@@ -659,8 +593,7 @@ save_exit:
 	ldmfd	sp!,{r3}	
 	strh 	r3,[r7,#REG_SOUNDCNT_L]  @;san guo
 	
-	adrl	r11, spend_0x80
-	ldr		r11,[r11]  
+	ldr		r11,spend_0x80
 	add		r0,r11,#0x40 @;0x3007EC0
 	
 	ldrh  r3,[r0],#2
@@ -691,7 +624,7 @@ save_exit:
 	ldmfd	sp!,{r0-r12,PC}
 	@;===================================================	
 call_Save:						@; and back to the menu, which then says Saved
-	adrl	r10,w_saving
+	mov		r10,#0x8000			@; Saving, no number yet
 	bl		igm_draw
 	
 	adrl	r6,WriteSram		@; work RAM and palettes
@@ -716,8 +649,7 @@ call_Save:						@; and back to the menu, which then says Saved
 
 	@;R4-R11
 	mrs	  r0,CPSR    @;Back up
-	adrl	r7, spend_0x80
-	ldr		r7,[r7]
+	ldr		r7,spend_0x80
 	add		r7,#0x30  @;{r4-r11,sp,lr} SPSR  0x28+4
 		
 	mov		r1, #0xDF		@; Switch to systme Mode
@@ -730,8 +662,7 @@ call_Save:						@; and back to the menu, which then says Saved
 	NOP
 	
 	ldr 	r0,=0x0E008400
-	adrl 	r1, spend_0x80
-	ldr		r1,[r1]
+	ldr		r1,spend_0x80
 	mov 	r2,#0x80
 	bl 		WriteSram	
 	
@@ -749,8 +680,7 @@ call_Save:						@; and back to the menu, which then says Saved
 	strb	r1,[r0,#-0xF]
 	
 	ldr 	r0,=0x0E009060
-	adrl 	r1, spend_0x80
-	ldr		r1,[r1] 
+	ldr		r1,spend_0x80
 	add 	r1,#0x40	
 	@;ldr 	r1,=0x2010000
 	mov 	r2,#0x30   				@;0x60-0x90
@@ -769,7 +699,7 @@ call_Save:						@; and back to the menu, which then says Saved
 	bl 	WriteSram	
 		
 	mov		r7,#0x4000000		@; the copy of the picture is still kept: to the menu again
-	adrl	r10,w_saved
+	ldr		r10,=(10<<8|60)		@; 10 seconds for the cart to copy it to the card
 	b		igm_show
 	@;===================================================		
 	@;===================================================	
@@ -826,14 +756,12 @@ register_list_loop:
 register_list_end:
 
 	ldr 	r0,=0x0E008400
-	adrl 	r1, spend_0x80 @;temp buff
-	ldr		r1,[r1] 
+	ldr		r1,spend_0x80	@;temp buff
 	mov 	r2,#0x80
 	bl 		ReadSram	
 	
 	mrs	  r0,CPSR
-	adrl	r7, spend_0x80
-	ldr		r7,[r7] 
+	ldr		r7,spend_0x80
 	add		r7,#0x28      @;SPSR offset
 	
 	ldmia	r7!,{r2}			@;r7=0x2C
@@ -864,8 +792,7 @@ spin3_load:
 	bl		SetRampage
 	mov		r0,r10
 	strh	r8,[r0]				@; Displaly Control
-	adrl	r12, spend_0x80
-	ldr		r12,[r12] 
+	ldr		r12,spend_0x80
 	ldrh	r1,[r0,#0x82]		@; sound again: both FIFOs emptied, then the DMAs as the
 	orr		r1,r1,#0x8800		@; state had them (ingamemenu_now kept them at 0x72), just
 	strh	r1,[r0,#0x82]		@; before the VBlank handler of the game goes on
@@ -880,8 +807,7 @@ spin3_load:
 	@;===================================================	
 	@;===================================================		
 call_Cheat:						@; switch them the other way, and stay in the menu
-	adr		r2,CheatONOFF
-	ldr		r2,[r2]
+	ldr		r2,CheatONOFF
 	ldr		r3,[r2]
 	subs	r3,r3,#1
 	movne	r3,#1
@@ -942,8 +868,7 @@ igm_mode3:
 @; r0 = rows: Return to game, Quit to menu, Save state, Load state, and Cheats
 @; when the game has any
 igm_count:
-	adrl	r0,Cheat_count
-	ldr		r0,[r0]
+	ldr		r0,Cheat_count
 	cmp		r0,#0
 	movne	r0,#5
 	moveq	r0,#4
@@ -956,12 +881,10 @@ igm_fill:
 	mov		r5,#480
 	mla		r4,r1,r5,r4
 	add		r4,r4,r0,lsl #1
-1:	mov		r6,#0
-2:	add		r5,r4,r6,lsl #1
-	strh	r12,[r5]
-	add		r6,r6,#1
-	cmp		r6,r2
-	blt		2b
+1:	mov		r6,r2,lsl #1
+2:	subs	r6,r6,#2
+	strh	r12,[r4,r6]
+	bne		2b
 	add		r4,r4,#480
 	subs	r3,r3,#1
 	bne		1b
@@ -970,8 +893,7 @@ igm_fill:
 @; draws word r0 with its left edge at r1, its top row at r2, shades from table r3
 igm_word:
 	stmfd	sp!,{r4-r11,lr}
-	add		r0,r0,#2			@; past its width
-	mov		r11,r0
+	add		r11,r0,#2			@; past its width
 1:	ldrb	r4,[r11],#1			@; x of the letter in the word
 	cmp		r4,#255
 	ldmeqfd	sp!,{r4-r11,pc}
@@ -1014,7 +936,7 @@ igm_word:
 	bne		2b
 	b		1b
 
-@; the whole menu, with the square on row r11 and word r10 (0: none) beside Save state
+@; the whole menu, with the square on row r11
 igm_draw:
 	stmfd	sp!,{r4-r7,lr}
 	bl		clean_screen
@@ -1052,42 +974,131 @@ igm_draw:
 	mov		r3,#5
 	ldr		r12,=IGM_BLUE
 	bl		igm_fill
-5:	cmp		r4,#2				@; on the right of Save state: Off, Saving, Saved
-	bne		6f
-	adrl	r0,RTS_switch
-	ldr		r0,[r0]
-	cmp		r0,#1
-	bne		7f
-	movs	r0,r10
-	bne		8f
-	b		10f
-6:	cmp		r4,#4				@; of Cheats: On, Off
+5:	cmp		r4,#2
+	bleq	igm_status
+	cmp		r4,#4				@; on the right of Cheats: On, Off
 	bne		10f
-	adrl	r0,CheatONOFF
-	ldr		r0,[r0]
+	ldr		r0,CheatONOFF
 	ldr		r0,[r0]
 	cmp		r0,#1
-	adrl	r0,w_on
-	beq		8f
-7:	adrl	r0,w_off
-	adrl	r3,c_mute
-	b		9f
-8:	adrl	r3,c_ink
-9:	ldrh	r1,[r0]
-	rsb		r1,r1,#224
-	add		r2,r5,#(16-IGM_BASE)
-	bl		igm_word
+	bl		igm_on_off
 10:	add		r4,r4,#1
 	add		r5,r5,#IGM_ROW
 	cmp		r4,r7
 	blt		4b
 	ldmfd	sp!,{r4-r7,pc}
+@; On (eq) or Off (ne), on the right of the row at r5
+igm_on_off:
+	adrl	r0,w_on
+	adrl	r3,c_ink
+	beq		igm_right
+	adrl	r0,w_off
+	adrl	r3,c_mute
+igm_right:						@; word r0, shades r3
+	ldrh	r1,[r0]
+	rsb		r1,r1,#224
+igm_right_at:
+	add		r2,r5,#(16-IGM_BASE)
+	b		igm_word
+
+@; On the right of Save state (r5: its top): Off, or by r10 nothing (0), Saved
+@; (1) or Saving with the seconds still to wait (seconds << 8 | frames).
+igm_status:
+	stmfd	sp!,{r4-r6,lr}
+	ldr		r0,RTS_switch
+	cmp		r0,#1
+	blne	igm_on_off
+	movs	r6,r10,lsr #8		@; the seconds
+	adrl	r0,w_saved
+	adrl	r3,c_ink
+	bne		1f
+	cmp		r10,#1
+	bleq	igm_right
+	ldmfd	sp!,{r4-r6,pc}
+1:	adrl	r0,w_saving
+	mov		r1,#(202-w_saving_w)
+	bl		igm_right_at
+	cmp		r6,#10				@; right to left: 10 is a 0, and a 1 before it
+	mov		r1,#218
+	bgt		3f
+	moveq	r0,#0
+	movne	r0,r6
+	bl		igm_digit
+	cmp		r6,#10
+	mov		r1,#210
+	mov		r0,#1
+	bleq	igm_digit
+3:	ldmfd	sp!,{r4-r6,pc}
+
+@; digit r0 at x r1 in the row at r5: 3 x 5 squares of 2 pixels
+igm_digit:
+	stmfd	sp!,{r4-r8,lr}
+	adrl	r4,igm_digits
+	mov		r0,r0,lsl #1
+	ldrh	r4,[r4,r0]
+	mov		r7,r1
+	add		r6,r5,#6			@; y
+1:	mov		r8,#0
+2:	movs	r4,r4,lsr #1
+	add		r0,r7,r8
+	mov		r1,r6
+	mov		r2,#2
+	mov		r3,#2
+	ldr		r12,=0x7BDE			@; c_ink
+	blcs	igm_fill
+	add		r8,r8,#2
+	cmp		r8,#6
+	bne		2b
+	add		r6,r6,#2
+	cmp		r4,#0
+	bne		1b
+	ldmfd	sp!,{r4-r8,pc}
+
+@; the keys held, as r0: 0 (eq) for none. Uses r1.
+igm_keys:
+	mov		r1,#0x4000000
+	ldr		r0,[r1,#0x130]
+	mvn		r0,r0
+	movs	r0,r0,lsl #22
+	mov		r0,r0,lsr #22
+	bx		lr
+
+@; a frame on, and the counter in r10 with it
+igm_tick:
+	stmfd	sp!,{r5,lr}
+	bl		igm_frame
+	cmp		r10,#0x100
+	blt		1f
+	sub		r10,r10,#1
+	tst		r10,#0xFF
+	bne		1f
+	subs	r10,r10,#(0x100-60)	@; a second less
+	cmp		r10,#0x100
+	movlt	r10,#1				@; it is on the card: Saved
+	mov		r5,#(IGM_ROW0+2*IGM_ROW)
+	mov		r0,#150
+	add		r1,r5,#2
+	mov		r2,#74
+	mov		r3,#20
+	mov		r12,#0
+	bl		igm_fill
+	bl		igm_status
+1:	ldmfd	sp!,{r5,pc}
 	.ltorg
+igm_digits:						@; rows of 3 squares, lowest bit first
+	.hword	0x7B6F,0x7493,0x73E7,0x79E7,0x49ED,0x79CF,0x7BCF,0x4927,0x7BEF,0x79EF
 igm_names:
 	.word	w_return-igm_names, w_quit-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
 	.align
 	.align
 @; what a state holds: where it is, where in the page, the page, KB
+lcd_pages:						@; the part of VRAM the menu draws over
+	.word	0x6000000
+	.hword	0
+	.byte	0x20,64
+	.word	0x6010000
+	.hword	0
+	.byte	0x30,11
 state_pages:
 	.irp	n,0,1,2,3
 	.word	0x2000000+\n*0x10000
