@@ -428,6 +428,23 @@ rSram_loop:
 	ADDS    R0, #4
 	B       rSram_loop1
 @;------------------------------------------------------
+@; Copies r8 entries of state_pages from r7 on with r6, WriteSram or ReadSram.
+@; Without the stack, which is being overwritten when loading. Uses r0-r5, r9.
+igm_pages:
+	mov		r9,lr
+1:	ldrb	r0,[r7,#6]
+	bl		SetRampage
+	ldr		r1,[r7],#4
+	ldrh	r0,[r7],#3
+	ldrb	r2,[r7],#1
+	add		r0,r0,#0x0E000000
+	mov		r2,r2,lsl #10
+	mov		lr,pc
+	bx		r6
+	subs	r8,r8,#1
+	bne		1b
+	bx		r9
+@;------------------------------------------------------
 backup_LCD:
 	stmfd	sp!,{r0-r7,lr}
 	mov 	r0,#0x20
@@ -548,14 +565,7 @@ loopbak:
 	bl 		backup_LCD
 	bic		r6,r6,#0x1F00		@; its layers off while VRAM is cleared
 	strh	r6,[r7]
-	mov 	r3,#0x0100
-	strh 	r3,[r7,#0x20]	@;Rotation/Scaling BG2P
-	strh 	r3,[r7,#0x26]			
-	mov 	r3,#0x0	
-	strh 	r3,[r7,#0x22]	
-	strh 	r3,[r7,#0x24]		
-	str 	r3,[r7,#0x28]	@;BG2X/Y
-	str 	r3,[r7,#0x2c]	
+	bl		igm_mode3
 @; start: the menu, a list after the Setup screen of Ukur, drawn again on each press
 	mov		r11,#0				@; the row the square is on: Return to game
 	mov		r10,#0				@; what Save state says on the right: nothing yet
@@ -684,36 +694,11 @@ call_Save:						@; and back to the menu, which then says Saved
 	adrl	r10,w_saving
 	bl		igm_draw
 	
-	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
-	mov		r8,#0x40   @; 0x40 0x50 0x60 0x70
-	mov   r9,#0x2000000
-wram_2000000:
-	mov 	r0,r8
-	bl 		SetRampage	
-	mov 	r0,#0x0E000000
-	mov 	r1,r9
-	mov		r2,#0x10000
-	bl 		WriteSram
-	add 	r8,#0x10
-	add 	r9,#0x10000
-	cmp 	r8,#0x80	
-	bne 	wram_2000000
-	
-	@;03000000-03007FFF   WRAM - On-chip Work RAM   (32 KBytes)
-	mov 	r0,#0x80
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	mov r1,#0x3000000
-	mov r2,#0x8000
-	bl 	WriteSram
-	
-	@;05000000-050003FF   BG/OBJ Palette RAM        (1 Kbyte)
-	ldr r0,=0x0E008000
-	mov r1,#0x5000000
-	mov r2,#0x400
-	bl 	WriteSram
-	
-	@;06000000-06017FFF   VRAM - Video RAM          (96 KBytes)
+	adrl	r6,WriteSram		@; work RAM and palettes
+	adrl	r7,state_pages
+	mov		r8,#6
+	bl		igm_pages
+
 	@; its picture has to be back in VRAM for this: the screen goes dark meanwhile
 	mov		r0,#0
 	mov		r1,#2
@@ -724,25 +709,10 @@ wram_2000000:
 	bic		r1,r6,#0x1F00		@; layers off: see-through sprites ignore the dark
 	strh	r1,[r7]
 		
-	mov 	r0,#0x90
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	mov r1,#0x6000000
-	mov r2,#0x10000
-	bl 	WriteSram
-	
-	mov 	r0,#0xA0
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	ldr r1,=0x6010000
-	mov r2,#0x8000
-	bl 	WriteSram
-	
-	@;07000000-070003FF   OAM - OBJ Attributes      (1 Kbyte)
-	ldr r0,=0x0E008000
-	mov r1,#0x7000000
-	mov r2,#0x400
-	bl 	WriteSram
+	adrl	r6,WriteSram		@; VRAM and OAM
+	adrl	r7,state_pages+6*8
+	mov		r8,#3
+	bl		igm_pages
 
 	@;R4-R11
 	mrs	  r0,CPSR    @;Back up
@@ -813,63 +783,38 @@ call_Load:						@; in the dark: the game writes over the menu in VRAM
 	bl		igm_fade
 	mov		r1,#3				@; layers off
 	strh	r1,[r7]
-	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
-	mov		r8,#0x40   @; 0x40 0x50 0x60 0x70
-	mov   r9,#0x2000000
-wram_2000000_Load:
-	mov 	r0,r8
-	bl 		SetRampage	
-	mov 	r0,#0x0E000000
-	mov 	r1,r9
-	mov		r2,#0x10000
-	bl 		ReadSram
-	add 	r8,#0x10
-	add 	r9,#0x10000
-	cmp 	r8,#0x80	
-	bne 	wram_2000000_Load
+	bl		igm_mode3			@; Loading, in the middle, as when the kernel starts a game
+	bl		clean_screen
+	adrl	r0,w_loading
+	mov		r1,#((240-w_loading_w)/2)
+	mov		r2,#(84-IGM_BASE)
+	adrl	r3,c_ink
+	bl		igm_word
+	bl		igm_frame			@; from the top of a frame
+	ldr		r6,=0x403
+	strh	r6,[r7]
+	mov		r0,#0
+	strh	r0,[r7,#0x54]		@; light
 
-	@;03000000-03007FFF   WRAM - On-chip Work RAM   (32 KBytes)
-	mov 	r0,#0x80
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	mov r1,#0x3000000
-	mov r2,#0x8000
-	bl 	ReadSram
-	
-	@;05000000-050003FF   BG/OBJ Palette RAM        (1 Kbyte)
-	ldr r0,=0x0E008000
-	mov r1,#0x5000000
-	mov r2,#0x400
-	bl 	ReadSram
+	mov		r10,#0x4000000
+	adrl	r6,ReadSram			@; work RAM: no stack from here on
+	adrl	r7,state_pages
+	mov		r8,#5
+	bl		igm_pages
+	mov		r1,#16				@; dark again while the rest goes over the screen
+	strh	r1,[r10,#0x54]
+	mov		r1,#3
+	strh	r1,[r10]
+	mov		r8,#4				@; palettes, VRAM and OAM
+	bl		igm_pages
 
-	@;06000000-06017FFF   VRAM - Video RAM          (96 KBytes)
-	mov 	r0,#0x90
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	mov r1,#0x6000000
-	mov r2,#0x10000
-	bl 	ReadSram
-	mov 	r0,#0xA0
-	bl 		SetRampage	
-	mov r0,#0x0E000000
-	ldr r1,=0x6010000
-	mov r2,#0x8000
-	bl 	ReadSram
-	
-	@;07000000-070003FF   OAM - OBJ Attributes      (1 Kbyte)
-	ldr r0,=0x0E008000
-	mov r1,#0x7000000
-	mov r2,#0x400
-	bl 	ReadSram
-	
 	@;-------------------------------------
-	mov r10,#0x4000000
 	LDR r11,=0x0E009000
 	ldrb	r8,[r11]			@; Displaly Control, for the end
 	ldrb	r1,[r11,#1]
 	orr		r8,r8,r1,lsl #8
 	
-	adr r9,register_list
+	adrl r9,register_list
 register_list_loop:
 	ldrh r2,[r9],#2
 	cmp r2 ,#0xFF00
@@ -980,6 +925,18 @@ igm_frame:
 3:	ldrh	r2,[r3,#6]
 	cmp		r2,#160
 	bne		3b
+	bx		lr
+
+@; BG2 where mode 3 wants it. r7: 0x4000000. Uses r3.
+igm_mode3:
+	mov 	r3,#0x0100
+	strh 	r3,[r7,#0x20]	@;Rotation/Scaling BG2P
+	strh 	r3,[r7,#0x26]
+	mov 	r3,#0x0
+	strh 	r3,[r7,#0x22]
+	strh 	r3,[r7,#0x24]
+	str 	r3,[r7,#0x28]	@;BG2X/Y
+	str 	r3,[r7,#0x2c]
 	bx		lr
 
 @; r0 = rows: Return to game, Quit to menu, Save state, Load state, and Cheats
@@ -1130,6 +1087,28 @@ igm_names:
 	.word	w_return-igm_names, w_quit-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
 	.align
 	.align
+@; what a state holds: where it is, where in the page, the page, KB
+state_pages:
+	.irp	n,0,1,2,3
+	.word	0x2000000+\n*0x10000
+	.hword	0
+	.byte	0x40+\n*0x10,64
+	.endr
+	.word	0x3000000
+	.hword	0
+	.byte	0x80,32
+	.word	0x5000000
+	.hword	0x8000
+	.byte	0x80,1
+	.word	0x6000000
+	.hword	0
+	.byte	0x90,64
+	.word	0x6010000
+	.hword	0
+	.byte	0xA0,32
+	.word	0x7000000
+	.hword	0x8000
+	.byte	0xA0,1
 register_list:
 	.hword 0x0002,0x0004,0x0008,0x000A,0x000C,0x000E,0x0048
 	.hword 0x004A,0x0052

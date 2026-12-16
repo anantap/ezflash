@@ -111,7 +111,7 @@ like B, goes back.
 - A state saved with the quick keys loads from the menu and the other way
   round: the two keep the registers differently, and the kernel rewrites them
   (`rts_layout.h`) when Settings changed in between.
-- **Load state** fades out and loads in the dark; the game appears once it runs,
+- **Load state** fades out and says Loading; the game appears once it runs,
   as only it knows where its layers stand; the stock
   menu showed the game's graphics as noise meanwhile. The quick load keys blank
   the screen to the game's background colour.

@@ -37,6 +37,7 @@ WORDS = [
     ("w_off", "Off"),
     ("w_saving", "Saving"),
     ("w_saved", "Saved"),
+    ("w_loading", "Loading"),
 ]
 
 COLOURS = [("c_ink", (242, 242, 242)), ("c_mute", (139, 139, 139))]
@@ -90,6 +91,7 @@ def main():
             if c != " ":
                 pairs += [round(font.getlength(text[:i])), letters.index(c)]
         width = round(font.getlength(text))
+        lines.append(f"\t.equ {name}_w, {width}")
         lines.append(f"{name}:\t@ {text}")
         lines.append(f"\t.hword {width}")
         lines.append("\t.byte " + ",".join(map(str, pairs + [255])))
