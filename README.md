@@ -105,7 +105,14 @@ like B, goes back.
 - **Save state** says Saving, then Saved, and the menu stays open. The screen
   goes dark for a moment near the end, while the game's picture is saved. With
   Save state off in Settings its row says Off.
-- **Load state** fades out, loads in the dark and fades the game in; the stock
+- **Wait 10 seconds after saving before you switch off.** Saved means saved in
+  the cart's SRAM; the cart copies it to the SD card by itself, and can't say
+  when it is done. Quit to menu waits those 10 seconds when you have just saved.
+- A state saved with the quick keys loads from the menu and the other way
+  round: the two keep the registers differently, and the kernel rewrites them
+  (`rts_layout.h`) when Settings changed in between.
+- **Load state** fades out and loads in the dark; the game appears once it runs,
+  as only it knows where its layers stand; the stock
   menu showed the game's graphics as noise meanwhile. The quick load keys blank
   the screen to the game's background colour.
 - **Quit to menu** (the stock kernel's "Reset") ends the game and goes back to

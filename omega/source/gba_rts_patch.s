@@ -300,31 +300,18 @@ loop:
 	cmp r1,r7
 	bne loop
 
-	@;spin until VCOUNT==159
+	@;spin until VCOUNT==159, then 160, three times
+	mov		r2,#3
 spin2:
 	ldrh r1,[r0,#REG_VCOUNT]
 	cmp r1,#159
 	bne spin2
-	@;spin until VCOUNT==160
 spin4:
 	ldrh r1,[r0,#REG_VCOUNT]
 	cmp r1,#160
 	bne spin4
-	@;spin until VCOUNT==159
-spin5:
-	ldrh r1,[r0,#REG_VCOUNT]
-	cmp r1,#159
-	bne spin5
-	@;spin until VCOUNT==160
-spin6:
-	ldrh r1,[r0,#REG_VCOUNT]
-	cmp r1,#160
-	bne spin6
-	@;spin until VCOUNT==159
-spin7:
-	ldrh r1,[r0,#REG_VCOUNT]
-	cmp r1,#159
-	bne spin7
+	subs	r2,r2,#1
+	bne		spin2
 
 	@;restore interrupts
 	add r1,r0,#REG_IE
@@ -362,7 +349,6 @@ RTS_Wakeup_key:
 @;------------------------------------------------------
 @;------------------------------------------------------
 clean_screen:
-	stmfd	sp!,{r0-r3}
 	mov		r2,#0x6000000
 	add		r3,r2,#0x12C00
 	mov		r0,#0
@@ -371,7 +357,6 @@ clearLCD:
 	cmp		r2,r3
 	blt		clearLCD
 	
-	ldmfd	sp!,{r0-r3}
 	bx		lr		
 @;------------------------------------------------------
 SetRampage:
@@ -381,9 +366,9 @@ SetRampage:
 	strh 	r1,[r3]
 	mov 	r3,#0x8000000
 	strh  r2,[r3]
-	ldr 	r3,=0x8020000
+	add 	r3,r3,#0x20000
 	strh 	r1,[r3]
-	ldr 	r3,=0x8040000
+	add 	r3,r3,#0x20000
 	strh  r2,[r3]
 	ldr 	r3,=0x9C00000
 	strh  r0,[r3]
@@ -563,7 +548,6 @@ loopbak:
 	bl 		backup_LCD
 	bic		r6,r6,#0x1F00		@; its layers off while VRAM is cleared
 	strh	r6,[r7]
-	bl 		clean_screen
 	mov 	r3,#0x0100
 	strh 	r3,[r7,#0x20]	@;Rotation/Scaling BG2P
 	strh 	r3,[r7,#0x26]			
@@ -621,7 +605,7 @@ pressdown:
 A_pressed:	
 	cmp		r11,#1
 	blt		b_pressed_quit		@; Return to game
-	beq		reset_now	
+	beq		call_Quit	
 	cmp		r11,#4
 	beq		call_Cheat
 	adrl	r0,RTS_switch		@; Save state is off: neither does anything
@@ -631,6 +615,16 @@ A_pressed:
 	cmp		r11,#2
 	bne		call_Load
 	b		call_Save
+call_Quit:						@; the cart copies a state from its SRAM to the card by
+	cmp		r10,#0				@; itself, and can't say when it is done: after a save,
+	beq		reset_now			@; 10 seconds more, or the file would be half the old one
+	adrl	r10,w_saving
+	bl		igm_draw
+	mov		r4,#600
+1:	bl		igm_frame
+	subs	r4,r4,#1
+	bne		1b
+	b		reset_now
 	@;-------------------------------------
 @;ingamemenu_exit:
 b_pressed_quit:	
@@ -638,7 +632,6 @@ b_pressed_quit:
 	mov		r0,#0				@; the menu fades out
 	mov		r1,#2
 	bl		igm_fade
-	mov		r7,#0x4000000
 	bl 		restore_LCD			@; puts Displaly Control back too
 	mov		r0,#16				@; the game fades in
 	mvn		r1,#1
@@ -872,22 +865,15 @@ wram_2000000_Load:
 	@;-------------------------------------
 	mov r10,#0x4000000
 	LDR r11,=0x0E009000
+	ldrb	r8,[r11]			@; Displaly Control, for the end
+	ldrb	r1,[r11,#1]
+	orr		r8,r8,r1,lsl #8
 	
 	adr r9,register_list
 register_list_loop:
 	ldrh r2,[r9],#2
 	cmp r2 ,#0xFF00
 	beq register_list_end
-	cmp		r2,#REG_SOUNDCNT_X	@; the list has come to the sound
-	bne		1f
-	mov		r0,#16				@; the game fades in first, while there is none yet
-	mvn		r1,#1
-	bl		igm_fade
-	add		r0,r10,#0x50		@; its own BLDCNT
-	add		r1,r11,#0x50
-	bl		restore2_IO
-	mov		r2,#REG_SOUNDCNT_X
-1:
 	add r0,r10,r2   @;0x4000000  0x4000002 0x4000004
 	add r1,r11,r2
 	bl  restore2_IO
@@ -917,16 +903,22 @@ register_list_end:
 	msr 	cpsr_cf,r0	  @;restore IRQ	
 	NOP
 
-	mov 	r0,#0x0
-	bl 		SetRampage
-	
 	@;spin until VCOUNT==160, triggers next vblank
 	mov 	r0,#0x4000000 
 spin3_load:
 	ldrh 	r1,[r0,#REG_VCOUNT]
 	cmp 	r1,#160
 	bne 	spin3_load  
-	
+	@; only now its picture: where the layers stand can't be read back, so no state has
+	@; it, and the VBlank handler of the game sets it next. Shown earlier, they stood wrong.
+	add		r0,r10,#0x50
+	add		r1,r11,#0x50
+	bl		restore2_IO			@; BLDCNT
+	mov		r0,#0
+	strh	r0,[r10,#0x54]		@; BLDY: light
+	bl		SetRampage
+	mov		r0,r10
+	strh	r8,[r0]				@; Displaly Control
 	adrl	r12, spend_0x80
 	ldr		r12,[r12] 
 	ldrh	r1,[r0,#0x82]		@; sound again: both FIFOs emptied, then the DMAs as the
@@ -966,21 +958,28 @@ IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
 	.arm
 	.align 2
 @; Darkens the screen BLDY = r0, then r0 + r1 a frame on, while within 0..16
-@; (brightness down on every layer and the backdrop). Uses r0-r3.
+@; (brightness down on every layer and the backdrop). Uses r0-r3, r12.
 igm_fade:
+	mov		r12,lr
 	mov		r3,#0x4000000
 	mov		r2,#0xFF
 	strh	r2,[r3,#0x50]
 1:	strh	r0,[r3,#0x54]
-2:	ldrh	r2,[r3,#6]			@; to the start of the next VBlank
+	bl		igm_frame
+	add		r0,r0,r1
+	cmp		r0,#16
+	bls		1b
+	bx		r12
+
+@; to the start of the next VBlank. Uses r2, r3.
+igm_frame:
+	mov		r3,#0x4000000
+2:	ldrh	r2,[r3,#6]
 	cmp		r2,#160
 	beq		2b
 3:	ldrh	r2,[r3,#6]
 	cmp		r2,#160
 	bne		3b
-	add		r0,r0,r1
-	cmp		r0,#16
-	bls		1b
 	bx		lr
 
 @; r0 = rows: Return to game, Quit to menu, Save state, Load state, and Cheats
@@ -1132,8 +1131,8 @@ igm_names:
 	.align
 	.align
 register_list:
-	.hword 0x0000,0x0002,0x0004,0x0008,0x000A,0x000C,0x000E,0x0048
-	.hword 0x004A,0x0050,0x0052
+	.hword 0x0002,0x0004,0x0008,0x000A,0x000C,0x000E,0x0048
+	.hword 0x004A,0x0052
 	.hword 0x0084
 	.hword 0x0060,0x0062,0x0068,0x0070,0x0072,0x0078
 	.hword 0x0080,0x0082,0x0088                 @;0x008C,0x008E,

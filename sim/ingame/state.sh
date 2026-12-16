@@ -58,6 +58,21 @@ for rom, how in (('resume-test', menu), ('resume-quick', quick)):
     base = play('wait 100\npeek FRAMES 1\n')[0]
     n = play(f'wait {100 + resumed - base}\nshot ref\npeek FRAMES 1\n')[0]
     check(n == resumed and open(f'{out}/1resumed.ppm', 'rb').read() == open(f'{out}/ref.ppm', 'rb').read(), '  the picture as in an undisturbed run:')
+# saved with one patch, loaded with the other (Settings changed in between)
+nm = subprocess.run(['arm-none-eabi-nm', f'{root}/sim/build/ingame/layout-test.elf'], capture_output=True, text=True).stdout
+frames = next(l.split()[0] for l in nm.splitlines() if l.endswith(' frames'))
+def layout(script):
+    s = os.path.join(out, 'script.txt'); open(s, 'w').write(script.replace('FRAMES', frames))
+    r = subprocess.run([root + '/sim/build/shot', f'{root}/out/layout-test.gba', s, out], env={**os.environ, 'SHOT_BANKS': '1'}, capture_output=True, text=True, check=True)
+    return [int(l.split()[-1]) for l in r.stderr.splitlines() if l.startswith('peek')]
+quick_load = 'hold L+R+START\nwait 6\nrelease\nwait 200'
+menu_load = menu.split('press A')[0] + 'press DOWN\npress A\nwait 200'
+base = layout('wait 100\npeek FRAMES 1\n')[0]
+for text, one, two in (('menu to quick keys', menu + '\nhold SELECT\nreset\nwait 8\nrelease\nwait 60', quick_load),
+                       ('quick keys to menu', 'hold SELECT\nreset\nwait 8\nrelease\nwait 492\n' + quick + '\nreset\nwait 60', menu_load)):
+    n = layout(f'wait 500\n{one}\n{two}\nshot crossed\npeek FRAMES 1\nwait 100\npeek FRAMES 1\n')
+    at = layout(f'wait {100 + n[0] - base}\nshot ref\npeek FRAMES 1\n')[0] if 0 < n[0] < 5000 else 0
+    check(n[0] > 450 and n[1] - n[0] == 100 and at == n[0] and open(f'{out}/crossed.ppm', 'rb').read() == open(f'{out}/ref.ppm', 'rb').read(), f'{text} {n}:')
 # what is heard while a state loads: the stand-in game's steady tone or nothing,
 # never noise (its sound DMAs running on into what is being written)
 import struct, wave

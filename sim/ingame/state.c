@@ -18,6 +18,10 @@ typedef volatile uint32_t vu32;
 #define PAL  ((vu16 *)0x05000000)
 #define OAM  ((vu16 *)0x07000000)
 
+#ifdef BOTH                                  // both patches: SELECT held at the start picks the quick keys
+#include "rts_layout.h"
+extern char RTS_only_irq[];
+#endif
 #ifdef QUICK                                 // no menu: L + R + SELECT saves, L + R + START loads
 #define RTS_ReplaceIRQ_start RTS_only_ReplaceIRQ_start
 #define RTS_ReplaceIRQ_end   RTS_only_ReplaceIRQ_end
@@ -103,6 +107,13 @@ int main(void) {
 		*(vu16 *)0x09C00000 = 0;
 	}
 	*(vu32 *)0x03007FFC = (uint32_t)RTS_irq;
+#ifdef BOTH
+	if (keys & 4) *(vu32 *)0x03007FFC = (uint32_t)RTS_only_irq;
+	*(vu16 *)0x09C00000 = 0xA0;                // as the kernel does when it starts a game
+	*(volatile uint8_t *)0x0E00FFE0 = 0;
+	rts_layout((volatile unsigned char *)0x0E000000, !(keys & 4));
+	*(vu16 *)0x09C00000 = 0;
+#endif
 #else
 	memcpy(COPY, RTS_ReplaceIRQ_start, RTS_ReplaceIRQ_end - RTS_ReplaceIRQ_start);
 #ifndef QUICK
