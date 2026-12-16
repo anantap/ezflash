@@ -12,45 +12,60 @@ c_ink:
 	.hword 0x0000,0x294A,0x5294,0x7BDE
 c_mute:
 	.hword 0x0000,0x14A5,0x2D6B,0x4631
+	.equ w_paused_w, 42
 w_paused:	@ Paused
 	.hword 42
 	.byte 0,3,8,7,15,20,22,18,28,9,35,8,255
 	.align 1
+	.equ w_return_w, 89
 w_return:	@ Return to game
 	.hword 89
 	.byte 0,5,8,9,15,19,20,20,27,17,32,15,42,19,47,16,57,11,64,7,71,14,82,9,255
 	.align 1
+	.equ w_quit_w, 74
 w_quit:	@ Quit to menu
 	.hword 74
 	.byte 0,4,9,20,16,13,19,19,27,19,32,16,42,14,53,9,60,15,67,20,255
 	.align 1
+	.equ w_save_w, 61
 w_save:	@ Save state
 	.hword 61
 	.byte 0,6,8,7,15,21,21,9,31,18,37,19,42,7,49,19,54,9,255
 	.align 1
+	.equ w_load_w, 61
 w_load:	@ Load state
 	.hword 61
 	.byte 0,1,7,16,14,7,21,8,31,18,37,19,42,7,49,19,54,9,255
 	.align 1
+	.equ w_cheats_w, 40
 w_cheats:	@ Cheats
 	.hword 40
 	.byte 0,0,8,12,15,9,22,7,29,19,34,18,255
 	.align 1
+	.equ w_on_w, 16
 w_on:	@ On
 	.hword 16
 	.byte 0,2,9,15,255
 	.align 1
+	.equ w_off_w, 19
 w_off:	@ Off
 	.hword 19
 	.byte 0,2,9,10,14,10,255
 	.align 1
+	.equ w_saving_w, 38
 w_saving:	@ Saving
 	.hword 38
 	.byte 0,6,8,7,15,21,21,13,24,15,31,11,255
 	.align 1
+	.equ w_saved_w, 35
 w_saved:	@ Saved
 	.hword 35
 	.byte 0,6,8,7,15,21,21,9,28,8,255
+	.align 1
+	.equ w_loading_w, 45
+w_loading:	@ Loading
+	.hword 45
+	.byte 0,1,7,16,14,7,21,8,28,13,31,15,38,11,255
 	.align 1
 igm_letter_at:	@ CLOPQRSadefghimnorstuv
 	.hword 0,22,44,75,97,131,153,175,193,215,233,255,277,299,312,337,355,373,391,409,431,449

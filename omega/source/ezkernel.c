@@ -22,6 +22,7 @@
 #include "GBApatch.h"
 #include "showcht.h"
 #include "browse.h"
+#include "rts_layout.h"
 
 // The stock pictures (pages, icons, splash, manuals) are gone: the new menu
 // draws its own. draw.c keeps a stand-in for the five pages the code still names.
@@ -1145,12 +1146,10 @@ re_showfile:
 							Show_error_num(error_num);
 							goto re_showfile;
 						}
-						if(gl_resume)	// the mark resume_wait in gba_rts_patch.s looks for, once
-						{
-							SetRampage(0xA0);
-							*(vu8*)(SRAMSaver+0xFFE0) = 'R';
-							SetRampage(0x0);
-						}
+						SetRampage(0xA0);
+						// as GBApatch_PSRAM picks between the menu and the quick keys
+						rts_layout((vu8*)SRAMSaver, gl_reset_on==1 || gl_sleep_on==1 || gl_cheat_on==1);
+						SetRampage(0x0);
 					}		
 						
 					ShowbootProgress(gl_check_pat);						

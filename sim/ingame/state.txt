@@ -14,7 +14,7 @@ wait 4
 release
 wait 8
 shot 2saving
-wait 400
+wait 800
 shot 3saved
 peek FRAMES 1
 # back with Return to game: the game goes on as if nothing happened
@@ -50,9 +50,9 @@ press DOWN
 press DOWN
 peek FRAMES 1
 press A
-wait 400
+wait 800
 press A
-wait 400
+wait 800
 press DOWN
 press A
 wait 200
