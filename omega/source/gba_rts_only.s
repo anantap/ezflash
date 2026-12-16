@@ -432,7 +432,11 @@ checkOK:
 	ldr r0,=0x4000208   @;0x4000208
 	mov r1,#0
 	strh r1,[r0]
-	ldr r0,=0x4000000			@;layers off while the graphics are written: they showed as noise
+	mov r0,#0x4000000			@;silence: the sound DMAs would run on into what is written
+	strh r1,[r0,#0xC6]			@;DMA1CNT_H
+	strh r1,[r0,#0xD2]			@;DMA2CNT_H
+	strh r1,[r0,#0x84]			@;SOUNDCNT_X
+	@;layers off while the graphics are written: they showed as noise
 	ldrh r1,[r0]
 	bic r1,r1,#0x1F00
 	strh r1,[r0]
@@ -547,6 +551,16 @@ register_list_end:
 
 	msr 	cpsr_cf,r0	  @;restore IRQ	
 	NOP
+
+	ldrh 	r1,[r10,#0x82]		@;sound again: both FIFOs emptied, then the DMAs as the state had them
+	orr 	r1,r1,#0x8800
+	strh 	r1,[r10,#0x82]
+	add 	r0,r10,#0xC6
+	add 	r1,r11,#0xC6
+	bl 		restore2_IO
+	add 	r0,r10,#0xD2
+	add 	r1,r11,#0xD2
+	bl 		restore2_IO
 
 	mov 	r0,#0x0
 	bl 		SetRampage

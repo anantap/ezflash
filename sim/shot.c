@@ -2,7 +2,6 @@
 // screenshots. Linux, needs libmgba-dev.
 //   shot ROM SCRIPT OUTDIR
 // Script lines:  wait FRAMES | peek ADDR N (hex address, N words to stderr) | press KEY [FRAMES] | hold KEY | release | shot NAME
-//                 reset: switch off and on, saves kept
 //                 profile KEY STEPS: hold KEY for STEPS instructions, writing each PC to OUTDIR/profile.bin
 // Env: SHOT_SRAM512=1 gives the ROM 64 KB of SRAM; SHOT_BANKS=1 also the Omega's
 // 64 KB pages of it, picked by writing to 0x9C00000 (save states live there).
@@ -16,6 +15,7 @@
 #include <stdarg.h>
 #include <mgba/internal/arm/arm.h>
 #include <mgba/internal/gba/gba.h>
+#include <mgba/core/blip_buf.h>
 
 static const char *names[] = {"A","B","SELECT","START","RIGHT","LEFT","UP","DOWN","R","L"};
 static int keymask(const char *s) {
@@ -46,6 +46,31 @@ static void quiet(struct mLogger *l, int cat, enum mLogLevel lvl, const char *fm
 	if (lvl & (mLOG_FATAL | mLOG_ERROR)) { vfprintf(stderr, fmt, a); fputc('\n', stderr); }
 }
 
+// wav NAME .. wavend: what is heard meanwhile, 32768 Hz stereo, into OUTDIR/NAME.wav
+static FILE *wav;
+static void le(FILE *f, unsigned v, int n) { while (n--) { fputc(v & 255, f); v >>= 8; } }
+static void wav_open(const char *path) {
+	wav = fopen(path, "wb");
+	fwrite("RIFF\0\0\0\0WAVEfmt ", 1, 16, wav); le(wav, 16, 4); le(wav, 1, 2); le(wav, 2, 2);
+	le(wav, 32768, 4); le(wav, 32768 * 4, 4); le(wav, 4, 2); le(wav, 16, 2);
+	fwrite("data\0\0\0\0", 1, 8, wav);
+}
+static void wav_close(void) {
+	long n = ftell(wav);
+	fseek(wav, 4, SEEK_SET); le(wav, n - 8, 4); fseek(wav, 40, SEEK_SET); le(wav, n - 44, 4);
+	fclose(wav); wav = 0;
+}
+static void frame(struct mCore *core) {
+	core->runFrame(core);
+	struct blip_t *l = core->getAudioChannel(core, 0), *r = core->getAudioChannel(core, 1);
+	for (int n; (n = blip_samples_avail(l)) > 0; ) {
+		static short b[2048];
+		if (n > 1024) n = 1024;
+		blip_read_samples(l, b, n, 1); blip_read_samples(r, b + 1, n, 1);
+		if (wav) fwrite(b, 4, n, wav);
+	}
+}
+
 int main(int argc, char **argv) {
 	static struct mLogger logger = { .log = quiet };
 	mLogSetDefaultLogger(&logger);
@@ -58,6 +83,9 @@ int main(int argc, char **argv) {
 	core->setVideoBuffer(core, fb, w);
 	if (!mCoreLoadFile(core, argv[1])) { fprintf(stderr, "can't load\n"); return 1; }
 	core->reset(core);
+	core->setAudioBufferSize(core, 2048);
+	blip_set_rates(core->getAudioChannel(core, 0), core->frequency(core), 32768);
+	blip_set_rates(core->getAudioChannel(core, 1), core->frequency(core), 32768);
 	// SHOT_SRAM512=1: 64 KB of SRAM, as the Omega gives a game (the in-game
 	// menu keeps the screen there); mGBA's own guess is 32 KB
 	if (getenv("SHOT_SRAM512"))
@@ -73,12 +101,12 @@ int main(int argc, char **argv) {
 	while (fgets(line, sizeof line, sc)) {
 		char cmd[32] = "", arg[200] = ""; int n = 0;
 		if (sscanf(line, "%31s %199s %d", cmd, arg, &n) < 1 || cmd[0] == '#') continue;
-		if (!strcmp(cmd, "wait")) { n = atoi(arg); for (int i = 0; i < n; i++) core->runFrame(core); }
+		if (!strcmp(cmd, "wait")) { n = atoi(arg); for (int i = 0; i < n; i++) frame(core); }
 		else if (!strcmp(cmd, "press")) {
 			core->setKeys(core, held | keymask(arg));
-			for (int i = 0; i < (n ? n : 4); i++) core->runFrame(core);
+			for (int i = 0; i < (n ? n : 4); i++) frame(core);
 			core->setKeys(core, held);
-			for (int i = 0; i < 8; i++) core->runFrame(core);
+			for (int i = 0; i < 8; i++) frame(core);
 		}
 		else if (!strcmp(cmd, "profile")) {
 			// profile KEY STEPS: hold KEY, step STEPS instructions, write each PC to OUTDIR/profile.txt
@@ -104,6 +132,8 @@ int main(int argc, char **argv) {
 			for (int i = 0; i < (n ? n : 1); i++) fprintf(stderr, " %u", core->rawRead32(core, a + 4 * i, -1));
 			fprintf(stderr, "\n");
 		}
+		else if (!strcmp(cmd, "wav")) { char path[512]; snprintf(path, sizeof path, "%s/%s.wav", argv[3], arg); wav_open(path); }
+		else if (!strcmp(cmd, "wavend")) wav_close();
 		else if (!strcmp(cmd, "reset")) core->reset(core);
 		else if (!strcmp(cmd, "hold")) { held = keymask(arg); core->setKeys(core, held); }
 		else if (!strcmp(cmd, "release")) { held = 0; core->setKeys(core, 0); }

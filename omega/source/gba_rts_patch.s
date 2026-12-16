@@ -192,7 +192,6 @@ resume_wait:
 	bl		SetRampage
 	ldmfd	sp!,{r0,lr}
 	b		resume_no
-	.ltorg
 RTS_resume:
 	.word 0
 reset_now:
@@ -357,7 +356,6 @@ spin3:
 	.align
 RTS_Wakeup_key:
 	.word 0x3F3 @;start and select
-	.ltorg
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 	.arm
@@ -535,7 +533,6 @@ loopbak:
 	ldrh r2,[r7,#0xDE]@;DMA3CNT_H	
 	strh  r2,[r11],#2 @;offset 0x78	
 		
-	mov		r7,#0x4000000
 	ldrh 	r3,[r7,#REG_SOUNDCNT_L]  @;san guo
 	stmfd	sp!,{r3}		
 	ldrh 	r3,[r7,#REG_SOUNDCNT_X]  @;bak
@@ -634,7 +631,6 @@ A_pressed:
 	cmp		r11,#2
 	bne		call_Load
 	b		call_Save
-	.ltorg
 	@;-------------------------------------
 @;ingamemenu_exit:
 b_pressed_quit:	
@@ -651,7 +647,6 @@ b_pressed_quit:
 	strh	r1,[r7,#0x50]
 save_exit:
 		
-	mov		r7,#0x4000000
 	mov 	r2,#1
 	strh 	r2,[r7,#208]
 	
@@ -691,7 +686,6 @@ save_exit:
 	bl 		SetRampage		
 	
 	ldmfd	sp!,{r0-r12,PC}
-	.ltorg		
 	@;===================================================	
 call_Save:						@; and back to the menu, which then says Saved
 	adrl	r10,w_saving
@@ -817,10 +811,13 @@ wram_2000000:
 	@;===================================================		
 	@;===================================================	
 call_Load:						@; in the dark: the game writes over the menu in VRAM
-	mov		r0,#0				@; the menu fades out
-	mov		r1,#2
+	mov		r7,#0x4000000		@; silence first: coming from resume_wait the game still
+	mov		r0,#0				@; plays, and its sound DMAs would run on into what is written
+	strh	r0,[r7,#0xC6]		@;DMA1CNT_H
+	strh	r0,[r7,#0xD2]		@;DMA2CNT_H
+	strh	r0,[r7,#REG_SOUNDCNT_X]
+	mov		r1,#2				@; the menu fades out
 	bl		igm_fade
-	mov		r7,#0x4000000
 	mov		r1,#3				@; layers off
 	strh	r1,[r7]
 	@;02000000-0203FFFF   WRAM - On-board Work RAM  (256 KBytes)
@@ -881,42 +878,21 @@ register_list_loop:
 	ldrh r2,[r9],#2
 	cmp r2 ,#0xFF00
 	beq register_list_end
-
-	add r0,r10,r2   @;0x4000000  0x4000002 0x4000004
-	add r1,r11,r2
-	bl  restore2_IO
-	b 	register_list_loop
-register_list_end:
-	mov		r0,#16				@; the game fades in, before its sound starts again
+	cmp		r2,#REG_SOUNDCNT_X	@; the list has come to the sound
+	bne		1f
+	mov		r0,#16				@; the game fades in first, while there is none yet
 	mvn		r1,#1
 	bl		igm_fade
 	add		r0,r10,#0x50		@; its own BLDCNT
 	add		r1,r11,#0x50
 	bl		restore2_IO
-
-	@;mov r10,#0x4000000
-	LDR r11,=0x0E008500		
-@;	add r0,r10,#0xBA  @;0x40000BA  DMA
-@;	add r1,r11,#0x32
-@;	bl  restore2_IO	
-	add r0,r10,#0xC6  @;0x40000C6
-	add r1,r11,#0x34
-	bl  restore2_IO	
-@;	add r0,r10,#0xD2  @;0x40000D2
-@;	add r1,r11,#0x36
-@;	bl  restore2_IO	
-@;	add r0,r10,#0xDE  @;0x40000DE
-@;	add r1,r11,#0x38
-@;	bl  restore2_IO	
-	
-	@;mov   r4,#0x8F
-	@;mov   r7,#0x4000000
-	@;strh 	r4,[r7,#REG_SOUNDCNT_X]
-	
-	ldr r0,=0x4000202   @;0x4000202
-	mov r1,#0
-	strh r1,[r0]
-	
+	mov		r2,#REG_SOUNDCNT_X
+1:
+	add r0,r10,r2   @;0x4000000  0x4000002 0x4000004
+	add r1,r11,r2
+	bl  restore2_IO
+	b 	register_list_loop
+register_list_end:
 
 	ldr 	r0,=0x0E008400
 	adrl 	r1, spend_0x80 @;temp buff
@@ -953,6 +929,13 @@ spin3_load:
 	
 	adrl	r12, spend_0x80
 	ldr		r12,[r12] 
+	ldrh	r1,[r0,#0x82]		@; sound again: both FIFOs emptied, then the DMAs as the
+	orr		r1,r1,#0x8800		@; state had them (ingamemenu_now kept them at 0x72), just
+	strh	r1,[r0,#0x82]		@; before the VBlank handler of the game goes on
+	ldrh	r1,[r12,#0x74]
+	strh	r1,[r0,#0xC6]
+	ldrh	r1,[r12,#0x76]
+	strh	r1,[r0,#0xD2]
 	ldmia r12!,{r4-r11,sp,lr}
 	
 	ldr 	pc,[r0,#-(0x04000000-0x03FFFFF4)] @;to normal IRQ routine		
@@ -963,13 +946,11 @@ call_Cheat:						@; switch them the other way, and stay in the menu
 	adr		r2,CheatONOFF
 	ldr		r2,[r2]
 	ldr		r3,[r2]
-	cmp		r3,#1
-	moveq	r3,#0
+	subs	r3,r3,#1
 	movne	r3,#1
 	str		r3,[r2]
 	b		begin_show
 
-	.ltorg	
 	@;--------------
 CheatONOFF:	
 	.word	 0x03007FE0

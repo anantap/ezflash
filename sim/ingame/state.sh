@@ -58,5 +58,19 @@ for rom, how in (('resume-test', menu), ('resume-quick', quick)):
     base = play('wait 100\npeek FRAMES 1\n')[0]
     n = play(f'wait {100 + resumed - base}\nshot ref\npeek FRAMES 1\n')[0]
     check(n == resumed and open(f'{out}/1resumed.ppm', 'rb').read() == open(f'{out}/ref.ppm', 'rb').read(), '  the picture as in an undisturbed run:')
+# what is heard while a state loads: the stand-in game's steady tone or nothing,
+# never noise (its sound DMAs running on into what is being written)
+import struct, wave
+for rom, how, load in (('sound-test', menu, menu.split('press A')[0] + 'press DOWN\npress A\nwait 200'),
+                       ('sound-quick', quick, 'hold L+R+START\nwait 6\nrelease\nwait 200')):
+    s = os.path.join(out, 'script.txt')
+    open(s, 'w').write(f'wait 500\n{how}\nhold SELECT\nreset\nwait 8\nrelease\nwav resume\nwait 250\nwavend\nwav load\n{load}\nwavend\n')
+    subprocess.run([root + '/sim/build/shot', f'{root}/out/{rom}.gba', s, out], env={**os.environ, 'SHOT_BANKS': '1'}, capture_output=True, check=True)
+    for part in ('resume', 'load'):
+        w = wave.open(f'{out}/{part}.wav'); n = w.getnframes(); d = struct.unpack(f'<{2 * n}h', w.readframes(n))[::2]
+        rough = lambda b: sum(abs(x - y) for x, y in zip(b, b[1:])) / len(b)
+        tone = rough(d[-9000:])
+        worst = max(rough(d[i:i + 1638]) for i in range(0, n - 1638, 1638))
+        check(tone > 100 and worst < 1.4 * tone, f'{rom}: {part}: no noise, and the sound is back ({worst / max(tone, 1):.2f} of the tone):')
 sys.exit(not ok)
 PY

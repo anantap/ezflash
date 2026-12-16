@@ -47,4 +47,6 @@ the Omega, where the menu keeps the game's screen and save states.
 game (`state.c`) that counts frames: save and stay, return, load, save twice.
 After each the picture must be the same as in a run that never opened the menu.
 It does the same for the quick save and quick load keys (`gba_rts_only.s`).
+It also resumes across a restart, and records the sound of a game with music
+(`shot`'s `wav`) to check that loading makes no noise.
 Quit to menu restarts the cart and isn't tested here.
