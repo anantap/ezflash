@@ -72,6 +72,7 @@ u8 dwName;
 
 u16 gl_reset_on;
 u16 gl_rts_on;
+u8 gl_power_on;
 u16 gl_resume;			// SELECT in the browser: load the save state once the game runs
 u16 gl_sleep_on;
 u16 gl_cheat_on;
@@ -759,6 +760,9 @@ void Show_error_num(u8 error_num)
 // Program entry point
 //---------------------------------------------------------------------------------
 int main(void) {
+	// before anything puts its stack this low
+	gl_power_on = *(vu32 *)QUIT_MARK_AT != QUIT_MARK;
+	*(vu32 *)QUIT_MARK_AT = 0;
 
 	irqInit();
 	irqEnable(IRQ_VBLANK);

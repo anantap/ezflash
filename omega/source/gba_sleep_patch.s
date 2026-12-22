@@ -139,6 +139,9 @@ Reset_key:
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 	.thumb
 reset_code:
+	ldr r0,quit_mark	@; Quit to menu, not switching on: the kernel reads this
+	ldr r1,quit_mark+4	@; (work RAM the reset keeps; see QUIT_MARK in ezkernel.h)
+	str r0,[r1]
 	mov r0,#0x20
 	lsl r3,r0,#22 @;#0x8000000 r3
 	lsl r0,r0,#12 @;#0x0020000
@@ -175,6 +178,9 @@ reset_code:
 	str r0,[r1]   @;#0x3FFFFFA (mirror of #0x3007FFA
 	swi 0x01
 	swi 0x00
+	.align 2
+quit_mark:
+	.word 0x74697551, 0x03007000	@; "Quit"
 reset_end:
 @;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 	.arm

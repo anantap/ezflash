@@ -55,6 +55,14 @@ and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
   else at the space nearest the middle.
 - It opens on Recently played, on the game played last, so A carries on with it
   (also after **Quit to menu** in a game, which restarts the kernel).
+- **Start screen:** switching on, when the game played last has a save
+  state, shows its name first: A continues it from that state (as SELECT does),
+  B goes to the browser, on that game. It doesn't show after **Quit to menu**:
+  that writes a mark into work RAM (`QUIT_MARK` in `ezkernel.h`) just before
+  it restarts the GBA, which switching off loses. It brings back the last save
+  state, not the moment of switching off: a GBA gets no warning of that.
+
+  ![](docs/omega/23-start.png)
 - The bottom line says what START does, and SELECT when the game on the line
   has a save state. The clock is gone; it is still set in Settings, for games
   that use it.

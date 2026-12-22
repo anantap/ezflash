@@ -304,7 +304,7 @@ static void resume_last(void)
 	read_level();
 	dir_sel = 0; dir_pos = 0; dir_vel = 0;
 	read_games(0);
-	if (g_count) { row = 1; dot = 16; }          // on the games, the square below
+	if (g_count) { row = 1; dot = 16; game_sel = 0; }   // on the games, the square below
 }
 
 // ---- drawing ---------------------------------------------------------------------
@@ -366,6 +366,35 @@ static void draw_hints(void)
 		ui_label(x, HINT_BASE, "Select", UI_INK, 2);
 	}
 	ui_present(0, HINT_Y, UI_W, UI_H - HINT_Y);
+}
+
+// ---- start screen ------------------------------------------------------------------
+// Switching on with a save state for the game played last: its name, and A to
+// carry on from that state or B for the browser (on that game). Not after Quit
+// to menu, which comes back here too (gl_power_on).
+static int start_screen(void)
+{
+	if (!gl_power_on || row != 1 || !recent_mode() || !has_state()) return 0;
+	char t[100];
+	ui_clock_on = 0;
+	ui_bg(0, 0, UI_W, UI_H);
+	ui_label(UI_CX, 56, "Last played", UI_MUTE, 1);
+	ui_display_name(base_name((char *)p_recently_play[0]), t, sizeof t);
+	ui_name_fit(UI_CX, 80, 200, t, UI_INK, 1);
+	int x = UI_M + ui_label(UI_M, HINT_BASE, "A", UI_INK, 0) + 6;
+	ui_label(x, HINT_BASE, "Continue", UI_MUTE, 0);
+	x = UI_W - UI_M - ui_label(UI_W - UI_M, HINT_BASE, "Home", UI_MUTE, 2) - 6;
+	ui_label(x, HINT_BASE, "B", UI_INK, 2);
+	ui_present_all();
+	ui_fade_in();
+	u16 was = ~REG_KEYINPUT & 0x3FF;           // a key held since switching on doesn't count
+	while (1) {
+		VBlankIntrWait();
+		u16 now = ~REG_KEYINPUT & 0x3FF, down = now & ~was;
+		was = now;
+		if (down & KEY_A) return 1;
+		if (down & KEY_B) { ui_fade_out(); return 0; }
+	}
 }
 
 // Looks the game up once it rests on the line; the hint goes as soon as it moves.
@@ -632,7 +661,15 @@ void browse(TCHAR *path, BrowsePick *pick)
 #ifdef EZ_TIMING
 	u32 load_t0 = 0;
 #endif
-	if (!started) resume_last();
+	if (!started) {
+		resume_last();
+		if (start_screen()) {                   // Continue: the game played last, from its state
+			last_game[g_for] = 0;
+			pick->recent = 1; pick->index = 0; pick->resume = 1; pick->clean = 0; pick->keyL = 0;
+			ui_fade_out();
+			return;
+		}
+	}
 	if (!loaded) { read_level(); if (dir_sel >= top_count()) dir_sel = 0; dir_pos = dir_sel << 8; dir_vel = 0; }
 	if (top_count() && dir_sel == 0 && has_recent && top_count() > 1 && g_for < 0) {
 		dir_sel = 1; dir_pos = 1 << 8; dir_vel = 0;         // start on the first folder, not on Recently played

@@ -82,6 +82,12 @@ extern u8 __attribute__((aligned(4)))GAMECODE[4];
 extern u16 gl_reset_on;
 extern u16 gl_rts_on;
 extern u16 gl_resume;
+// Quit to menu writes this word to this address just before it restarts the
+// GBA (reset_code in gba_rts_patch.s and gba_sleep_patch.s). Nothing on the way
+// clears it there, so finding it tells a quit from switching on.
+#define QUIT_MARK      0x74697551
+#define QUIT_MARK_AT   0x03007000
+extern u8 gl_power_on;      // 1: switched on, 0: back from a game with Quit to menu
 extern u16 gl_sleep_on;
 extern u16 gl_cheat_on;
 
