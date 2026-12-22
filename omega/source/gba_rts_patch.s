@@ -828,8 +828,9 @@ CheatONOFF:
 @; The drawing of the menu: words prerendered in Geist (ingame_menu_art.inc) on
 @; black, the same layout as the Settings list of the kernel.
 IGM_BASE	= 12		@; rows of a word above its baseline (tools/make-ingame-art.py)
-IGM_ROW0	= 28		@; top of the first row
-IGM_ROW		= 21		@; six rows fit: 28 + 6 * 21 = 154
+IGM_TITLE	= 16		@; baseline of Paused
+IGM_ROW0	= 22		@; top of the first row
+IGM_ROW		= 23		@; six rows fit: 22 + 6 * 23 = 160
 IGM_HAIR	= 0x1084	@; #262626
 IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
 	.arm
@@ -950,7 +951,7 @@ igm_draw:
 	ldrh	r1,[r0]
 	rsb		r1,r1,#240
 	mov		r1,r1,lsr #1
-	mov		r2,#(20-IGM_BASE)
+	mov		r2,#(IGM_TITLE-IGM_BASE)
 	adrl	r3,c_ink
 	bl		igm_word
 	bl		igm_count
