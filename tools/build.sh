@@ -37,13 +37,15 @@ check_ewram() {
 # 24 KB cheat buffer (pCHEAT) wrap onto the start of EWRAM. That is EZ-FLASH's
 # own layout, left as shipped; the check only stops it from growing.
 # The in-game menu (gba_rts_patch.s) is copied onto the end of each game, in
-# the 0x1000 bytes GBApatch.c keeps there (PATCH_LENGTH): it has to fit.
+# the room GBApatch.c keeps there for it (PATCH_LENGTH, worked out from its size).
 check_patch() {
   local a b
   a=$(arm-none-eabi-nm "$1" | awk '$3 == "RTS_ReplaceIRQ_start" { print $1 }')
   b=$(arm-none-eabi-nm "$1" | awk '$3 == "no_CHEAT_end" { print $1 }')
-  [ $((16#$b - 16#$a)) -le $((0x1000)) ] && return
-  echo "$1: in-game menu is $((16#$b - 16#$a)) bytes, over the 4096 kept for it" >&2; exit 1
+  # GBApatch.c keeps room for it as built; past 5 KB the 8 KB kept with cheats
+  # would leave less than 3 KB for them
+  [ $((16#$b - 16#$a)) -le $((0x1400)) ] && return
+  echo "$1: in-game menu is $((16#$b - 16#$a)) bytes, over 5120" >&2; exit 1
 }
 case "$CART" in omega) EWRAM_END=02040000 ;; de) EWRAM_END=02040268 ;; esac
 

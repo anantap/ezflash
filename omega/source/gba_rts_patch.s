@@ -548,18 +548,19 @@ pressdown:						@; until it is let go
 	cmp		r8,#2				@;B 
 	beq		b_pressed_quit
 	b		waitSeletc
-A_pressed:	
-	cmp		r11,#1
+A_pressed:						@; rows: Return to game, Save and continue, Save and
+	cmp		r11,#1				@; quit, Load state, Quit to menu, Cheats
 	blt		b_pressed_quit		@; Return to game
-	beq		reset_now	
 	cmp		r11,#4
+	beq		reset_now
+	cmp		r11,#5
 	beq		call_Cheat
-	ldr		r0,RTS_switch	@; Save state is off: neither does anything
+	ldr		r0,RTS_switch	@; Save state is off: none of these does anything
 	cmp		r0,#1
 	bne		waitSeletc
-	cmp		r11,#2
-	bne		call_Load
-	b		call_Save
+	cmp		r11,#3
+	beq		call_Load
+	b		call_Save			@; and once it is on the card, igm_tick goes on
 	@;-------------------------------------
 @;ingamemenu_exit:
 b_pressed_quit:	
@@ -827,8 +828,8 @@ CheatONOFF:
 @; The drawing of the menu: words prerendered in Geist (ingame_menu_art.inc) on
 @; black, the same layout as the Settings list of the kernel.
 IGM_BASE	= 12		@; rows of a word above its baseline (tools/make-ingame-art.py)
-IGM_ROW0	= 32		@; top of the first row
-IGM_ROW		= 24
+IGM_ROW0	= 28		@; top of the first row
+IGM_ROW		= 21		@; six rows fit: 28 + 6 * 21 = 154
 IGM_HAIR	= 0x1084	@; #262626
 IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
 	.arm
@@ -870,13 +871,13 @@ igm_mode3:
 	str 	r3,[r7,#0x2c]
 	bx		lr
 
-@; r0 = rows: Return to game, Quit to menu, Save state, Load state, and Cheats
-@; when the game has any
+@; r0 = rows: Return to game, Save and continue, Save and quit, Load state,
+@; Quit to menu, and Cheats when the game has any
 igm_count:
 	ldr		r0,Cheat_count
 	cmp		r0,#0
-	movne	r0,#5
-	moveq	r0,#4
+	movne	r0,#6
+	moveq	r0,#5
 	bx		lr
 
 @; fills r2 x r3 pixels at r0, r1 with r12
@@ -979,9 +980,10 @@ igm_draw:
 	mov		r3,#5
 	ldr		r12,=IGM_BLUE
 	bl		igm_fill
-5:	cmp		r4,#2
+5:	bl		igm_save_row		@; Saving, or Off, on the save row
+	cmp		r4,r0
 	bleq	igm_status
-	cmp		r4,#4				@; on the right of Cheats: On, Off
+	cmp		r4,#5				@; on the right of Cheats: On, Off
 	bne		10f
 	ldr		r0,CheatONOFF
 	ldr		r0,[r0]
@@ -1080,20 +1082,40 @@ igm_tick:
 	subs	r10,r10,#(0x100-60)	@; a second less
 	cmp		r10,#0x100
 	movlt	r10,#1				@; it is on the card: Saved
-	mov		r5,#(IGM_ROW0+2*IGM_ROW)
+	bl		igm_save_row
+	mov		r5,#IGM_ROW
+	mov		r1,#IGM_ROW0
+	mla		r5,r0,r5,r1
 	mov		r0,#150
 	add		r1,r5,#2
 	mov		r2,#74
-	mov		r3,#20
+	mov		r3,#17
 	mov		r12,#0
 	bl		igm_fill
 	bl		igm_status
+	cmp		r10,#1				@; on the card now, the square still on that row:
+	bne		1f					@; back to the game, or quit
+	cmp		r11,#2
+	bgt		1f
+	cmp		r11,#1
+	blt		1f
+	ldmfd	sp!,{r5,lr}			@; leaves the flags
+	beq		b_pressed_quit
+	b		reset_now
 1:	ldmfd	sp!,{r5,pc}
+
+@; r0: the row that shows Saving: Save and quit when the square is on it,
+@; else Save and continue
+igm_save_row:
+	cmp		r11,#2
+	moveq	r0,#2
+	movne	r0,#1
+	bx		lr
 	.ltorg
 igm_digits:						@; rows of 3 squares, lowest bit first
 	.hword	0x7B6F,0x7493,0x73E7,0x79E7,0x49ED,0x79CF,0x7BCF,0x4927,0x7BEF,0x79EF
 igm_names:
-	.word	w_return-igm_names, w_quit-igm_names, w_save-igm_names, w_load-igm_names, w_cheats-igm_names
+	.word	w_return-igm_names, w_save-igm_names, w_savequit-igm_names, w_load-igm_names, w_quit-igm_names, w_cheats-igm_names
 	.align
 	.align
 @; what a state holds: where it is, where in the page, the page, KB

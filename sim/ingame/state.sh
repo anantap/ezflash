@@ -35,6 +35,7 @@ for rom, play in (('state-test', 'state.txt'), ('quick-test', 'quick.txt')):
     v = run(open(f'{root}/sim/ingame/{play}').read())
     if rom == 'state-test':
         check(v[1] == v[0] and v[2] > v[1] and v[4] < v[3] and v[5] == v[4] and v[6] == 0xFFFFFFFF - v[4], f'{rom} counts {v}')
+        check(v[10] < 300 and v[11] == 0x74697551, '  Save and quit restarts, with the mark for the kernel:')
         shots = (('5back', v[2]), ('6loaded', v[4]), ('7again', v[8]), ('8b', v[9]))
     else:
         check(v[1] > v[0] and v[3] < v[2], f'{rom} counts {v}')
@@ -44,7 +45,7 @@ for rom, play in (('state-test', 'state.txt'), ('quick-test', 'quick.txt')):
         at = run(f'wait {100 + n - base}\nshot ref\npeek FRAMES 1\n')[0]
         same = open(f'{out}/{shot}.ppm', 'rb').read() == open(f'{out}/ref.ppm', 'rb').read()
         check(at == n and same, f'{shot}: at {n}, as in an undisturbed run:')
-menu = 'hold L+R+START\nwait 6\nrelease\nwait 60\npress DOWN\npress DOWN\npress A\nwait 400\npress B\nwait 60'
+menu = 'hold L+R+START\nwait 6\nrelease\nwait 60\npress DOWN\npress A\nwait 800'
 quick = 'hold L+R+SELECT\nwait 6\nrelease\nwait 300'
 for rom, how in (('resume-test', menu), ('resume-quick', quick)):
     nm = subprocess.run(['arm-none-eabi-nm', f'{root}/sim/build/ingame/{rom}.elf'], capture_output=True, text=True).stdout
@@ -77,7 +78,7 @@ def layout(script):
     left_alone(r)
     return [int(l.split()[-1]) for l in r.stderr.splitlines() if l.startswith('peek')]
 quick_load = 'hold L+R+START\nwait 6\nrelease\nwait 200'
-menu_load = menu.split('press A')[0] + 'press DOWN\npress A\nwait 200'
+menu_load = menu.split('press A')[0] + 'press DOWN\npress DOWN\npress A\nwait 200'
 base = layout('wait 100\npeek FRAMES 1\n')[0]
 for text, one, two in (('menu to quick keys', menu + '\nhold SELECT\nreset\nwait 8\nrelease\nwait 660', quick_load),
                        ('quick keys to menu', 'hold SELECT\nreset\nwait 8\nrelease\nwait 492\n' + quick + '\nreset\nwait 660', menu_load)):
@@ -100,7 +101,7 @@ for rom, how, load in (('wait-test', menu, menu_load), ('wait-quick', quick, qui
 # what is heard while a state loads: the stand-in game's steady tone or nothing,
 # never noise (its sound DMAs running on into what is being written)
 import struct, wave
-for rom, how, load in (('sound-test', menu, menu.split('press A')[0] + 'press DOWN\npress A\nwait 200'),
+for rom, how, load in (('sound-test', menu, menu_load),
                        ('sound-quick', quick, 'hold L+R+START\nwait 6\nrelease\nwait 200')):
     s = os.path.join(out, 'script.txt')
     open(s, 'w').write(f'wait 500\n{how}\nhold SELECT\nreset\nwait 8\nrelease\nwav resume\nwait 250\nwavend\nwav load\n{load}\nwavend\n')

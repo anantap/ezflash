@@ -273,9 +273,13 @@ void SetTrimSize(u8* buffer,u32 romsize,u32 iSize,u32 mode,BYTE saveMODE)
 
 	u32  PATCH_LENGTH;
 
+	// the room the patch needs at the end of the game: the in-game menu as
+	// built (over the stock 0x1000 since it has Save and quit), cheats after it
+	u32 rts_len = ((u8*)no_CHEAT_end - (u8*)RTS_ReplaceIRQ_start + 0xFF) & ~0xFF;
+	if(rts_len < 0x1000) rts_len = 0x1000;
 	if((gl_rts_on==1)/* || (gl_cheat_on==1)*/ )		
 	{
-		PATCH_LENGTH = 0x1000;
+		PATCH_LENGTH = rts_len;
 	}
 	else 
 	{
@@ -284,6 +288,7 @@ void SetTrimSize(u8* buffer,u32 romsize,u32 iSize,u32 mode,BYTE saveMODE)
 	
 	if(gl_cheat_on==1){
 		PATCH_LENGTH = 0x2000;
+		if(rts_len + gl_cheat_count*8 > PATCH_LENGTH) PATCH_LENGTH = (rts_len + gl_cheat_count*8 + 0xFF) & ~0xFF;
 	}
 	
   if(0)

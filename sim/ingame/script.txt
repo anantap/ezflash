@@ -21,7 +21,9 @@ press UP
 shot 08-cheats-row
 press A
 shot 09-cheats-on
-# Save state is off: A does nothing there
+# Save state is off: A does nothing there (from Cheats up to Save and continue)
+press UP
+press UP
 press UP
 press UP
 press A
@@ -30,7 +32,6 @@ shot 10-save-off
 press DOWN
 press A
 wait 30
-press UP
 press UP
 press UP
 shot 11-return

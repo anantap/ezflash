@@ -1,12 +1,12 @@
 # sim/ingame/state.sh: save states, in a stand-in game that counts frames
 wait 100
-# open: on Return to game. Save, and stay
+# open: on Return to game. Save and continue: the game waits while it saves,
+# then goes on by itself once the state is on the card
 hold L+R+START
 wait 6
 release
 wait 60
 shot 1menu
-press DOWN
 press DOWN
 peek FRAMES 1
 hold A
@@ -14,15 +14,8 @@ wait 4
 release
 wait 8
 shot 2saving
-wait 800
-shot 3saved
 peek FRAMES 1
-# back with Return to game: the game goes on as if nothing happened
-press UP
-press UP
-shot 4return
-press A
-wait 60
+wait 800
 shot 5back
 peek FRAMES 1
 wait 200
@@ -41,18 +34,21 @@ shot 6loaded
 peek FRAMES 1
 peek 02020000 1
 peek 06017FF0 1
-# save twice in one go, quit with B, load again at once
+# save, and load again at once
+hold L+R+START
+wait 6
+release
+wait 60
+press DOWN
+peek FRAMES 1
+press A
+wait 800
 hold L+R+START
 wait 6
 release
 wait 60
 press DOWN
 press DOWN
-peek FRAMES 1
-press A
-wait 800
-press A
-wait 800
 press DOWN
 press A
 wait 200
@@ -66,3 +62,16 @@ press B
 wait 60
 shot 8b
 peek FRAMES 1
+# Save and quit: saves, then restarts (here the game itself, as mGBA has no
+# kernel to go back to), leaving the mark the kernel reads (QUIT_MARK)
+hold L+R+START
+wait 6
+release
+wait 60
+press DOWN
+press DOWN
+shot 9savequit
+press A
+wait 900
+peek FRAMES 1
+peek 03007000 1

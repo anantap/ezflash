@@ -12,63 +12,68 @@ c_ink:
 	.hword 0x0000,0x294A,0x5294,0x7BDE
 c_mute:
 	.hword 0x0000,0x14A5,0x2D6B,0x4631
-	.equ w_paused_w, 42
+	.equ w_paused_w, 41
 w_paused:	@ Paused
-	.hword 42
-	.byte 0,3,8,7,15,20,22,18,28,9,35,8,255
+	.hword 41
+	.byte 0,3,8,7,14,22,21,20,27,10,34,9,255
 	.align 1
-	.equ w_return_w, 89
+	.equ w_return_w, 85
 w_return:	@ Return to game
-	.hword 89
-	.byte 0,5,8,9,15,19,20,20,27,17,32,15,42,19,47,16,57,11,64,7,71,14,82,9,255
+	.hword 85
+	.byte 0,5,8,10,15,21,19,22,26,19,30,16,40,21,45,17,54,12,61,7,68,15,78,10,255
 	.align 1
-	.equ w_quit_w, 74
+	.equ w_quit_w, 71
 w_quit:	@ Quit to menu
-	.hword 74
-	.byte 0,4,9,20,16,13,19,19,27,19,32,16,42,14,53,9,60,15,67,20,255
+	.hword 71
+	.byte 0,4,9,22,16,14,18,21,26,21,30,17,40,15,51,10,57,16,64,22,255
 	.align 1
-	.equ w_save_w, 61
-w_save:	@ Save state
-	.hword 61
-	.byte 0,6,8,7,15,21,21,9,31,18,37,19,42,7,49,19,54,9,255
+	.equ w_save_w, 101
+w_save:	@ Save and continue
+	.hword 101
+	.byte 0,6,8,7,14,23,21,10,30,7,37,16,44,9,54,8,60,17,67,16,74,21,78,14,81,16,88,22,94,10,255
 	.align 1
-	.equ w_load_w, 61
+	.equ w_savequit_w, 75
+w_savequit:	@ Save and quit
+	.hword 75
+	.byte 0,6,8,7,14,23,21,10,30,7,37,16,44,9,54,18,61,22,68,14,70,21,255
+	.align 1
+	.equ w_load_w, 58
 w_load:	@ Load state
-	.hword 61
-	.byte 0,1,7,16,14,7,21,8,31,18,37,19,42,7,49,19,54,9,255
+	.hword 58
+	.byte 0,1,7,17,13,7,20,9,30,20,36,21,41,7,47,21,51,10,255
 	.align 1
-	.equ w_cheats_w, 40
+	.equ w_cheats_w, 39
 w_cheats:	@ Cheats
-	.hword 40
-	.byte 0,0,8,12,15,9,22,7,29,19,34,18,255
+	.hword 39
+	.byte 0,0,8,13,15,10,22,7,29,21,33,20,255
 	.align 1
 	.equ w_on_w, 16
 w_on:	@ On
 	.hword 16
-	.byte 0,2,9,15,255
+	.byte 0,2,9,16,255
 	.align 1
-	.equ w_off_w, 19
+	.equ w_off_w, 17
 w_off:	@ Off
-	.hword 19
-	.byte 0,2,9,10,14,10,255
+	.hword 17
+	.byte 0,2,9,11,13,11,255
 	.align 1
-	.equ w_saving_w, 38
+	.equ w_saving_w, 37
 w_saving:	@ Saving
-	.hword 38
-	.byte 0,6,8,7,15,21,21,13,24,15,31,11,255
+	.hword 37
+	.byte 0,6,8,7,14,23,21,14,23,16,30,12,255
 	.align 1
-	.equ w_saved_w, 35
+	.equ w_saved_w, 34
 w_saved:	@ Saved
-	.hword 35
-	.byte 0,6,8,7,15,21,21,9,28,8,255
+	.hword 34
+	.byte 0,6,8,7,14,23,21,10,27,9,255
 	.align 1
-	.equ w_loading_w, 45
+	.equ w_loading_w, 44
 w_loading:	@ Loading
-	.hword 45
-	.byte 0,1,7,16,14,7,21,8,28,13,31,15,38,11,255
+	.hword 44
+	.byte 0,1,7,17,13,7,20,9,27,14,30,16,37,12,255
 	.align 1
-igm_letter_at:	@ CLOPQRSadefghimnorstuv
-	.hword 0,22,44,75,97,131,153,175,193,215,233,255,277,299,312,337,355,373,391,409,431,449
+igm_letter_at:	@ CLOPQRSacdefghimnoqrstuv
+	.hword 0,22,44,75,97,131,153,175,193,211,233,251,273,295,317,330,355,373,391,413,431,449,471,489
 igm_letters:
 	.byte 8,9,0,3	@ C
 	.byte 0xD0,0x1B,0x68,0x74,0x0C,0x90,0x09,0x00,0x09,0x00,0x09,0x00,0x0C,0x90,0x68,0x74
@@ -93,6 +98,8 @@ igm_letters:
 	.byte 0xE0,0x0B
 	.byte 7,7,0,5	@ a
 	.byte 0xF4,0x02,0x1C,0x0A,0x04,0x09,0xE4,0x0A,0x09,0x09,0x09,0x0A,0xF8,0x1D
+	.byte 7,7,0,5	@ c
+	.byte 0xE4,0x06,0x1C,0x0D,0x09,0x04,0x09,0x00,0x09,0x04,0x1C,0x09,0xE4,0x02
 	.byte 7,9,0,3	@ d
 	.byte 0x00,0x18,0x00,0x18,0xF4,0x1E,0x1C,0x1E,0x09,0x1C,0x09,0x1C,0x09,0x1C,0x1C,0x1E
 	.byte 0xF4,0x1A
@@ -116,6 +123,9 @@ igm_letters:
 	.byte 0xDC,0x07,0x2C,0x09,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C
 	.byte 7,7,0,5	@ o
 	.byte 0xE4,0x02,0x1C,0x0D,0x09,0x1C,0x09,0x18,0x09,0x1C,0x1C,0x0D,0xE4,0x02
+	.byte 7,9,0,5	@ q
+	.byte 0xF4,0x1A,0x1C,0x1E,0x09,0x1C,0x09,0x1C,0x09,0x1C,0x1C,0x1E,0xF4,0x1E,0x00,0x18
+	.byte 0x00,0x18
 	.byte 5,7,0,5	@ r
 	.byte 0xEC,0x00,0x1C,0x00,0x0C,0x00,0x0C,0x00,0x0C,0x00,0x0C,0x00,0x0C,0x00
 	.byte 6,7,0,5	@ s
