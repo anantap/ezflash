@@ -10,14 +10,18 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INTER = os.path.join(ROOT, "assets/fonts/Inter.ttf")
 GEIST = os.path.join(ROOT, "assets/fonts/geist/Geist-Regular.ttf")
-# name: (pixel size, weight) for Inter, or (pixel size, None) for Geist Regular
+PIXEL = os.path.join(ROOT, "assets/fonts/geist/GeistPixel-Square.ttf")
+DOT = 1000 / 38          # Geist Pixel's size at which one of its dots is one pixel
+# name: (pixel size, weight) for Inter, (pixel size, None) for Geist Regular,
+# or (size in dots, "pixel") for Geist Pixel Square, drawn without grey edges
 SETS = {
     # The DE's menu: small type, nine rows.
     "de": ("kernel", {"ui_font_body": (11, 450), "ui_font_bold": (12, 620),
                       "ui_font_small": (9, 560), "ui_font_title": (17, 700)}),
-    # The original Omega's slide rule, in Ukur's type: Geist 12 for names and rows,
-    # Geist 8 for the small tracked capitals.
-    "omega": ("omega", {"ui_font_body": (12, None), "ui_font_small": (8, None)}),
+    # The original Omega's launcher, all in Geist Pixel: names at 5/8 of the
+    # font's own dot size (capitals 12 px; smaller, its letters lose strokes),
+    # the small tracked capitals at half.
+    "omega": ("omega", {"ui_font_body": (0.625, "pixel"), "ui_font_small": (0.5, "pixel")}),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in SETS:
     sys.exit("usage: tools/make-fonts.py de|omega")
@@ -26,7 +30,10 @@ OUT = os.path.join(ROOT, DIR, "source/ui/ui_fonts.c")
 FIRST, LAST = 32, 126
 
 def bake(name, size, weight):
-    if weight is None:
+    mono = weight == "pixel"
+    if mono:
+        font = ImageFont.truetype(PIXEL, size * DOT)
+    elif weight is None:
         font = ImageFont.truetype(GEIST, size)
     else:
         font = ImageFont.truetype(INTER, size)
@@ -41,7 +48,9 @@ def bake(name, size, weight):
         off = len(bits)
         if w and h:
             im = Image.new("L", (w, h), 0)
-            ImageDraw.Draw(im).text((-x0, -y0), ch, font=font, fill=255, anchor="ls")
+            dr = ImageDraw.Draw(im)
+            if mono: dr.fontmode = "1"
+            dr.text((-x0, -y0), ch, font=font, fill=255, anchor="ls")
             px = im.load()
             for y in range(h):
                 row = [min(15, (px[x, y] * 15 + 127) // 255) for x in range(w)]

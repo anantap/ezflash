@@ -14,7 +14,7 @@
 #define TL_TILES  (TL_COLS * TL_ROWS)
 #define TL_BYTES  (TL_TILES * 32)
 #define TL_W      (TL_COLS * 8)
-#define TL_BASE   12                  // baseline of a name in its 16 px row
+#define TL_BASE   13                  // baseline of a name in its 16 px row (capitals 12 px)
 
 void tl_clear(void);
 // Draws s on baseline base (in the row), from x, cut at x1 (exclusive).

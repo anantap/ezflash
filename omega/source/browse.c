@@ -266,7 +266,7 @@ static void draw_item(int scr, int i)
 		set_value(i, t, &on);
 		int vw = t[0] ? ui_name_w(t) : 0;
 		if (vw) tl_text(UI_NAME, right - vw, TL_BASE, t, on, right);
-		tl_fit(x, TL_BASE, NAME_W - vw - (vw ? 12 : 0), set_name(i), 0, 0);
+		tl_fit(x, TL_BASE, NAME_W - vw - (vw ? 8 : 0), set_name(i), 0, 0);
 		return;
 	}
 	tl_fit(x, TL_BASE, NAME_W, item_name(i, t, sizeof t), 0, 0);
@@ -781,7 +781,7 @@ static void draw_title(void)
 	}
 	strncpy(t, s, 99); t[99] = 0;
 	tl_clear();
-	if (t[0]) tl_label(28 - LIST_X, 16 - 8, t, 0, 0);     // baseline 16
+	if (t[0]) tl_label(28 - LIST_X, 18 - 8, t, 0, 0);     // baseline 18: capitals from y 8
 	tl_put(HOME_CHR + TITLE_T0 * 32);
 	u16 *m = TITLE_MAP;
 	for (int r = 0; r < 2; r++)

@@ -38,7 +38,11 @@ has an extra LED page.
 | ![](docs/omega/13-loading.png) |
 
 Two screens side by side, in the look of [Ukur](https://github.com/anantap/ukur):
-black, Geist type, no icons. **Home** is on the left, its names against its
+black, no icons, all in Geist Pixel (Square, from Ukur): names at 5/8 of the
+font's own dot size, capitals 12 px, the only size below full where its
+letters keep every stroke (at half size "n", "r" and "9" break); the small
+grey titles at half size, where capitals still hold. It is drawn without grey
+edges, as a pixel font. **Home** is on the left, its names against its
 right edge: Continue, Recently played, Favourites, All games, Settings. The
 **list** Home opens is on the right, its names against its left edge. Opening
 a list slides the view across, and the two tick scales pass each other at the
@@ -99,9 +103,9 @@ cart's memory timings (`sim/perf.sh`):
 
 | | Work per frame (of 228 scanlines) |
 |---|---|
-| List gliding | 46 on average, 186 at most |
+| List gliding | 46 on average, 176 at most |
 | Screen slide | 28 on average, 207 at most |
-| Drawing a row | 34 on average, 66 at most |
+| Drawing a row | 35 on average, 58 at most |
 | VBlank work | 9 on average, 43 at most |
 | 400-game folder | read in 1.6 s, a piece per frame; nothing waits for it |
 
