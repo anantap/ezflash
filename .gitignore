@@ -13,3 +13,4 @@ omega/*.gba
 omega/*.elf
 omega/*.map
 sim/web/vendor/
+__pycache__/

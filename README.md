@@ -21,11 +21,11 @@ has an extra LED page.
 |---|---|
 | ![stock](docs/omega/stock.png) | ![new](docs/omega/01-home.png) |
 
-| Opening a list | Recently played | All games (a favourite's tick is violet) |
+| Opening a list | Recently played, with its art | All games: letters, art |
 |---|---|---|
 | ![](docs/omega/02-slide.png) | ![](docs/omega/03-recent.png) | ![](docs/omega/04-all-games.png) |
 
-| A folder, long names | Favourites | Settings |
+| A folder, a long name cut | Favourites | Settings |
 |---|---|---|
 | ![](docs/omega/05-folder.png) | ![](docs/omega/06-favourites.png) | ![](docs/omega/07-settings.png) |
 
@@ -37,15 +37,30 @@ has an extra LED page.
 |---|
 | ![](docs/omega/13-loading.png) |
 
-Two screens side by side, in the look of [Ukur](https://github.com/anantap/ukur):
-black, Geist type, no icons. **Home** is on the left, its names against its
-right edge: Continue, Recently played, Favourites, All games, Settings. The
-**list** Home opens is on the right, its names against its left edge. Opening
-a list slides the view across, and the two tick scales pass each other at the
-seam like two halves of one ruler. The chosen row stays at one height and the
-list moves behind it, with an 8 px white line on the scale and Ukur's violet
-square beside the name. Rows are 24 px apart. The names fade out at the top
-and bottom edges.
+Laid out like the PSP launcher ([psp-launcher](https://github.com/anantap/psp-launcher)),
+in the look of [Ukur](https://github.com/anantap/ukur): black, Geist type, no
+icons. Two screens side by side. **Home** is on the left, its names big and
+against its right edge: Continue, Recently played, Favourites, All games,
+Settings. The **list** Home opens is on the right, its names against its left
+edge. Opening a list slides the view across, and the two tick scales pass each
+other at the seam like two halves of one ruler: a 4 px tick at each item, a
+2 px one every 4 px between, violet for a favourite.
+
+The chosen row stays in the middle of the screen and the list moves behind it,
+with an 8 px white line on the scale (violet on a favourite) and Ukur's violet
+square beside the name. Rows are 24 px apart. The list's title is big and
+white over its first row, and goes up with it. In All games each new first
+letter has a big grey letter over it. Names fade out at the top and bottom
+edges. A game's name is cut where its art begins, fading out.
+
+**Box art** comes from the IMGS pack, the thumbnails the stock kernel shows
+(see Installing). A game's art fills the half of the screen away from the
+names, at twice its size, fading to black towards them: on the right in a
+list, on the left for Continue. It goes as soon as anything moves and comes
+back about half a second after everything stops. Starting a game fades the
+screen to black, art and all, then the loading screen comes. GBA games only:
+the art is found by the game code in the ROM's header, which GB, GBC and NES
+games don't have. A game with no picture leaves the half black.
 
 | Button | Does |
 |---|---|
@@ -88,28 +103,41 @@ and bottom edges.
 **How it stays at 60 fps.** The menu runs in the GBA's tile mode, so nothing
 is redrawn as it moves. Home and the list are each a background layer: a ring
 of rows of tiles (an item takes three of the map's 32 tile rows; ten items
-in a row never meet) that the GBA scrolls itself. A row is drawn once, when
-it comes near the screen, into a bitmap in fast internal RAM, two pixels a
-byte, then cut into tiles. The white line and the violet square are sprites;
-the seam between the screens is a window; the fades at the edges are the
-GBA's dimming, changed each scanline from a table by DMA. Registers, palettes
-and the map change only in the VBlank. The white of the chosen row is a
-palette, so it follows the list as it moves. In the emulator, at a real
-cart's memory timings (`sim/perf.sh`):
+in a row never meet, and the list's title is one of them) that the GBA scrolls
+itself. A row is drawn once, when it comes near the screen, into a bitmap in
+fast internal RAM, two pixels a byte, then cut into tiles. The white line and
+the violet square are sprites; the seam between the screens is a window; the
+fades at the edges are the GBA's dimming, changed each scanline from a table
+by DMA. Registers, palettes and the map change only in the VBlank. The white
+of the chosen row is a palette, so it follows the list as it moves.
+
+The art is four 8-bit affine sprites at twice their size, semi-transparent
+over the black backdrop, so the GBA's blending fades it in and out. Once the
+list is still, the game's code and its thumbnail are read a piece per frame
+(`omega/source/art.c`), then turned into the 224 colours a sprite palette
+leaves room for: the picture's most used colours (on 4 bits a channel),
+averaged, with Floyd–Steinberg dithering for the rest. The fade towards the
+names is part of the picture before it is reduced. Moving on drops the read.
+
+In the emulator, at a real cart's memory timings (`sim/perf.sh`):
 
 | | Work per frame (of 228 scanlines) |
 |---|---|
-| List gliding | 46 on average, 186 at most |
-| Screen slide | 28 on average, 207 at most |
-| Drawing a row | 34 on average, 66 at most |
-| VBlank work | 9 on average, 43 at most |
-| 400-game folder | read in 1.6 s, a piece per frame; nothing waits for it |
+| List gliding | 53 on average, 208 at most |
+| Screen slide | 29 on average, 194 at most |
+| Drawing a row | 46 on average, 64 at most |
+| VBlank work | 9 on average, 42 at most |
+| 400-game folder | read in 1.5 s, a piece per frame; nothing waits for it |
 
-None of about 1,500 frames is missed, also while the big folder loads.
-Reading a folder stops in time for the next
-frame, and moving on drops the read. The slide is a softer spring than the
-lists' (about 1/3 s, no overshoot you can see), kept in 1/4096 px so it
-settles; the lists keep `rule_spring()`.
+No frame is missed while anything moves, also while the big folder loads.
+Frames are missed only while the list is at rest: opening a ROM to read its
+game code can take a few frames in a big folder (FatFs looks the name up in
+the folder), as in the stock kernel, which does it on every move. Nothing
+moves then, but a button pressed at that moment is answered a few frames
+late. The last 64 codes read are kept, so going back to a game opens nothing.
+Reading a folder stops in time for the next frame, and moving on drops the
+read. The slide is a softer spring than the lists' (about 1/3 s, no overshoot
+you can see), kept in 1/4096 px so it settles; the lists keep `rule_spring()`.
 
 ### In-game menu
 
@@ -203,8 +231,13 @@ yet**; build it as below.
    tested recovery.
 4. Firmware: this kernel carries FPGA firmware 9 and only updates carts with an
    older one. A cart already on `FW:9` is left as it is.
+5. Box art (original Omega): put EZ-FLASH's thumbnail pack, the `IMGS` folder
+   the stock kernel uses, in the card's root, so that a game's picture is at
+   `/IMGS/A/X/AXVE.bmp` (its 4-letter game code, the first two letters as
+   folders; 120 x 80, GBA colours after a 54-byte header). Without it the
+   launcher works the same, with no art.
 
-The original Omega's upgrade file is the built kernel alone (827 KB of the
+The original Omega's upgrade file is the built kernel alone (847 KB of the
 2 MB its NOR keeps for it; the stock kernel is 1.35 MB). The stock pictures
 the new menu never shows (page backgrounds, splash, icons, manuals) are left
 out. The DE's is the kernel padded to 1 MB followed by

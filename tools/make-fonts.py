@@ -17,7 +17,7 @@ SETS = {
                       "ui_font_small": (9, 560), "ui_font_title": (17, 700)}),
     # The original Omega's slide rule, in Ukur's type: Geist 12 for names and rows,
     # Geist 8 for the small tracked capitals.
-    "omega": ("omega", {"ui_font_body": (12, None), "ui_font_small": (8, None)}),
+    "omega": ("omega", {"ui_font_body": (12, None), "ui_font_small": (8, None), "ui_font_title": (16, None)}),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in SETS:
     sys.exit("usage: tools/make-fonts.py de|omega")

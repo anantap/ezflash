@@ -23,6 +23,9 @@ int  tl_text(const UiFont *f, int x, int base, const char *s, int ramp, int x1);
 // The same in at most w pixels, ending it with "..." when it doesn't fit.
 // align: 0 left, 2 right (x is then the right edge).
 int  tl_fit(int x, int base, int w, const char *s, int ramp, int align);
+// In font f, cut at w with its last 16 px fading out when it doesn't fit.
+int  tl_cut(const UiFont *f, int x, int base, int w, const char *s, int ramp, int align);
+#define TL_BASE_BIG 13                // the big font's baseline (Geist 16)
 // Small tracked capitals, as ui_label.
 int  tl_label(int x, int base, const char *s, int ramp, int align);
 // Copies the buffer to VRAM at dst (TL_BYTES).

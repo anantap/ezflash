@@ -153,6 +153,44 @@ int tl_fit(int x, int base, int w, const char *str, int ramp, int align)
 	return tl_text(UI_NAME, align == 2 ? x - tw : x, base, t, ramp, TL_W);
 }
 
+// Fades the pixels of columns x0 .. x1 (exclusive) of the buffer towards
+// nothing, in steps of a level: x0 still full, x1 gone.
+static FAST void fade_cols(int x0, int x1)
+{
+	if (x0 < 0) x0 = 0;
+	if (x1 > TL_W) x1 = TL_W;
+	int n = x1 - x0;
+	if (n <= 0) return;
+	for (int x = x0; x < x1; x++) {
+		int k = (x1 - x) * 16 / n;                  // 16 .. 1
+		int sh = x & 1 ? 4 : 0;
+		u8 *p = buf + (x >> 1);
+		for (int y = 0; y < 16; y++, p += LINE) {
+			int v = (*p >> sh) & 15, l = v & 7;
+			if (!l) continue;
+			l = (l * k + 8) >> 4;
+			v = l ? (v & 8) | l : 0;
+			*p = (*p & ~(15 << sh)) | v << sh;
+		}
+	}
+	int b0 = (x1 + 1) >> 1;                         // and nothing past x1
+	for (int y = 0; y < 16; y++) {
+		u8 *row = buf + y * LINE;
+		if (x1 & 1) row[x1 >> 1] &= 0x0F;
+		if (b0 < TL_W / 2) memset(row + b0, 0, TL_W / 2 - b0);
+	}
+}
+
+int tl_cut(const UiFont *f, int x, int base, int w, const char *str, int ramp, int align)
+{
+	int full = ui_text_width(f, str);
+	if (full <= w) return tl_text(f, align == 2 ? x - full : x, base, str, ramp, TL_W);
+	if (align == 2) x -= w;
+	tl_text(f, x, base, str, ramp, x + w + 8);
+	fade_cols(x + w - 16, x + w);
+	return w;
+}
+
 int tl_label(int x, int base, const char *str, int ramp, int align)
 {
 	char t[104];

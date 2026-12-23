@@ -56,10 +56,30 @@ def rom(path, title, code, size_mb):
         f.write(h)
         f.truncate(size_mb * MB)
 
+# the PSP launcher's invented scenes, for some of the games
+SCENES = {"Kitsune Moon Quest": "Fox & Lantern", "Beetle Kart Advance": "Dust Rally",
+          "Nightfall Racing": "Night Tram", "Deep Reef Diver": "Tide Breaker",
+          "Harbor Town Story": "Tide Breaker", "Castle of Hollow Stars": "Echo Valley",
+          "Astro Courier": "Night Tram"}
+_scene_cache = {}
+def scene(title):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import art_scenes
+    name = SCENES[title]
+    if name not in _scene_cache:
+        im = art_scenes.done(art_scenes.A[name]()).convert("RGB")
+        w = im.height * 3 // 2                          # 3:2, from the middle
+        im = im.crop(((im.width - w) // 2, 0, (im.width - w) // 2 + w, im.height))
+        _scene_cache[name] = im.resize((120, 80), Image.LANCZOS)
+    return _scene_cache[name]
+
 def boxart(path, top, bottom, title):
     """120x80 placeholder art in the kernel's format: 54-byte BMP header, then
     BGR555 rows top to bottom, as the kernel draws them straight to the screen."""
     w, h = 120, 80
+    if title in SCENES:
+        im = scene(title)
+        return write_bmp(path, im)
     im = Image.new("RGB", (w, h))
     d = ImageDraw.Draw(im)
     for y in range(h):
@@ -72,6 +92,10 @@ def boxart(path, top, bottom, title):
     words = title.split()
     d.text((6, h - 22), " ".join(words[:2]), fill=(255, 255, 255))
     d.text((6, h - 12), " ".join(words[2:4]), fill=(255, 255, 255))
+    write_bmp(path, im)
+
+def write_bmp(path, im):
+    w, h = 120, 80
     px = im.load()
     data = bytearray(54)
     data[0:2] = b"BM"
