@@ -117,21 +117,24 @@ settles; the lists keep `rule_spring()`.
 
 ### In-game menu
 
-| Menu keys, in a game | Save and continue | With cheats, Save state off |
+| Menu keys, in a game | Save and continue, counting down | With cheats, Save state off |
 |---|---|---|
 | ![](docs/omega/20-ingame-menu.png) | ![](docs/omega/21-ingame-saved.png) | ![](docs/omega/22-ingame-cheats.png) |
 
-The menu that opens over a game (the menu keys from Settings) is drawn in the
-same style: "Paused", the rows in Geist, the blue square on the row you're on.
+The menu that opens over a game (the menu keys from Settings) is drawn like
+the launcher's lists: a small grey PAUSED, the rows in Geist Pixel, a tick
+scale on the left, and on the row you're on the white line and the violet
+square. Rows are 22 px apart here, so six fit.
 Up / down choose (they wrap), A does it. It opens on **Return to game**, so A,
 like B, goes back.
 **Cheats** only shows when the game has cheats, and A switches it On or Off.
 
 - Rows: Return to game, **Save and continue**, **Save and quit**, Load state,
   Quit to menu, and Cheats.
-- **Save and continue** saves, says Saving and counts down from 10, then goes
+- **Save and continue** saves, shows "--" and then counts down from 10 on
+  the right of its row (in square digits), then goes
   back to the game by itself. **Save and quit** does the same, then quits to
-  the browser (so the start screen can continue from there). Move the square
+  the launcher (where Continue picks it up). Move the square
   off the row while it counts and the menu stays open instead. Until the count
   ends the other rows wait: they use the same memory the cart is copying from.
   The screen goes dark for a moment near the end, while the game's picture is
@@ -156,8 +159,9 @@ like B, goes back.
 - Its drawing, names and order are new, and so are the two save rows.
   What is saved and loaded, and where, is EZ-FLASH's own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
   kernel copies onto the end of each game. The stock kernel kept 4 KB free there;
-  this one keeps what the menu needs (4.1 KB, `PATCH_LENGTH` in `GBApatch.c`).
-  The words are prerendered letters in 4 shades (`tools/make-ingame-art.py`),
+  this one keeps what the menu needs (4.4 KB, `PATCH_LENGTH` in `GBApatch.c`).
+  The words are prerendered Geist Pixel letters, each pixel on or off
+  (`tools/make-ingame-art.py`),
   and `tools/build.sh` stops past 5 KB, to leave room for cheats.
 - It opens when Save state is on together with Quit to menu or Sleep (or with
   cheats). With Quit to menu on and Save state off, the menu keys quit straight

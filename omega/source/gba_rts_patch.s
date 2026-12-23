@@ -825,13 +825,17 @@ CheatONOFF:
 	.word	 0x03007FE0
 	@;===================================================	
 @;===================================================
-@; The drawing of the menu: words prerendered in Geist (ingame_menu_art.inc) on
-@; black, the same layout as the Settings list of the kernel.
-IGM_BASE	= 12		@; rows of a word above its baseline (tools/make-ingame-art.py)
-IGM_TITLE	= 16		@; baseline of Paused
-IGM_ROW0	= 22		@; top of the first row
-IGM_ROW		= 23		@; six rows fit: 22 + 6 * 23 = 160
-IGM_HAIR	= 0x1084	@; #262626
+@; The drawing of the menu: words prerendered in Geist Pixel
+@; (ingame_menu_art.inc) on black, in the kernel launcher's layout: a small
+@; grey title, the names from x 28, a tick scale at x 8 (a tick per row, a
+@; short one between), and on the chosen row an 8 px white line on the scale
+@; and Ukur's violet square.
+IGM_BASE	= 13		@; rows of a word above its baseline (tools/make-ingame-art.py)
+IGM_TITLE	= 18		@; baseline of PAUSED: its capitals from y 8
+IGM_ROW0	= 32		@; top of the first row (a row: 16 px, names on baseline 13)
+IGM_ROW		= 22		@; six rows fit: the last one's capitals end at y 154
+IGM_TICK	= 0x35AD	@; #6A6A6A, a row's tick
+IGM_TICK2	= 0x1CE7	@; #3C3C3C, the ticks between
 IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
 	.arm
 	.align 2
@@ -947,12 +951,10 @@ igm_word:
 igm_draw:
 	stmfd	sp!,{r4-r7,lr}
 	bl		clean_screen
-	adrl	r0,w_paused			@; the title, centred
-	ldrh	r1,[r0]
-	rsb		r1,r1,#240
-	mov		r1,r1,lsr #1
+	adrl	r0,w_paused			@; the title, small and grey, over the names
+	mov		r1,#28
 	mov		r2,#(IGM_TITLE-IGM_BASE)
-	adrl	r3,c_ink
+	adrl	r3,c_mute
 	bl		igm_word
 	bl		igm_count
 	mov		r7,r0
@@ -961,22 +963,34 @@ igm_draw:
 4:	adrl	r6,igm_names
 	ldr		r0,[r6,r4,lsl #2]
 	add		r0,r6,r0
-	mov		r1,#16
-	add		r2,r5,#(16-IGM_BASE)
+	mov		r1,#28
+	add		r2,r5,#(13-IGM_BASE)
 	adrl	r3,c_mute
 	cmp		r4,r11
 	subeq	r3,r3,#8			@; c_ink: just before c_mute
 	bl		igm_word
-	mov		r0,#16				@; the hairline under it
-	add		r1,r5,#(IGM_ROW-1)
-	mov		r2,#208
-	mov		r3,#1
-	ldr		r12,=IGM_HAIR
-	bl		igm_fill
-	cmp		r4,r11				@; the square, in the margin
-	bne		5f
-	mov		r0,#7
+	mov		r0,#8				@; its tick, or on the chosen row the line
 	add		r1,r5,#8
+	mov		r3,#1
+	cmp		r4,r11
+	moveq	r2,#8
+	ldreq	r12,=0x7FFF
+	movne	r2,#4
+	ldrne	r12,=IGM_TICK
+	bl		igm_fill
+	sub		r0,r7,#1			@; the short tick under it, but the last row
+	cmp		r4,r0
+	beq		6f
+	mov		r0,#8
+	add		r1,r5,#(8+IGM_ROW/2)	@; half way to the next
+	mov		r2,#2
+	mov		r3,#1
+	ldr		r12,=IGM_TICK2
+	bl		igm_fill
+6:	cmp		r4,r11				@; the square, between the line and the name
+	bne		5f
+	mov		r0,#20
+	add		r1,r5,#6
 	mov		r2,#5
 	mov		r3,#5
 	ldr		r12,=IGM_BLUE
@@ -1004,13 +1018,13 @@ igm_on_off:
 	adrl	r3,c_mute
 igm_right:						@; word r0, shades r3
 	ldrh	r1,[r0]
-	rsb		r1,r1,#224
+	rsb		r1,r1,#232
 igm_right_at:
-	add		r2,r5,#(16-IGM_BASE)
+	add		r2,r5,#(13-IGM_BASE)
 	b		igm_word
 
 @; On the right of Save state (r5: its top): Off, or by r10 nothing (0), Saved
-@; (1) or Saving with the seconds still to wait (seconds << 8 | frames).
+@; (1) or the seconds still to wait while saving (seconds << 8 | frames).
 igm_status:						@; few registers: below 0x3007EFC are the sound DMAs
 	stmfd	sp!,{r6,lr}
 	ldr		r0,RTS_switch
@@ -1023,20 +1037,18 @@ igm_status:						@; few registers: below 0x3007EFC are the sound DMAs
 	cmp		r10,#1
 	bleq	igm_right
 	ldmfd	sp!,{r6,pc}
-1:	adrl	r0,w_saving
-	mov		r1,#(202-w_saving_w)
-	bl		igm_right_at
-	cmp		r6,#10				@; right to left: 10 is a 0, and a 1 before it
-	mov		r1,#218
-	bgt		3f
+1:	cmp		r6,#10				@; Saving: the seconds alone, the name is long; right to
+	mov		r1,#226				@; left: 10 is a 0 and a 1, before the count (0x80) "--"
+	movgt	r0,#10
 	moveq	r0,#0
-	movne	r0,r6
+	movlt	r0,r6
 	bl		igm_digit
 	cmp		r6,#10
-	mov		r1,#210
-	mov		r0,#1
-	bleq	igm_digit
-3:	ldmfd	sp!,{r6,pc}
+	mov		r1,#218
+	moveq	r0,#1
+	movgt	r0,#10
+	blge	igm_digit
+	ldmfd	sp!,{r6,pc}
 
 @; digit r0 at x r1 in the row at r5: 3 x 5 squares of 2 pixels
 igm_digit:
@@ -1045,14 +1057,14 @@ igm_digit:
 	mov		r0,r0,lsl #1
 	ldrh	r4,[r4,r0]
 	mov		r7,r1
-	add		r6,r5,#6			@; y
+	add		r6,r5,#2			@; y: as tall as the capitals
 1:	mov		r8,#0
 2:	movs	r4,r4,lsr #1
 	add		r0,r7,r8
 	mov		r1,r6
 	mov		r2,#2
 	mov		r3,#2
-	ldr		r12,=0x7BDE			@; c_ink
+	ldr		r12,=0x7FFF			@; c_ink
 	blcs	igm_fill
 	add		r8,r8,#2
 	cmp		r8,#6
@@ -1087,10 +1099,10 @@ igm_tick:
 	mov		r5,#IGM_ROW
 	mov		r1,#IGM_ROW0
 	mla		r5,r0,r5,r1
-	mov		r0,#150
-	add		r1,r5,#2
-	mov		r2,#74
-	mov		r3,#17
+	mov		r0,#184			@; right of the longest name (ends at x 172)
+	add		r1,r5,#1
+	mov		r2,#48
+	mov		r3,#16
 	mov		r12,#0
 	bl		igm_fill
 	bl		igm_status
@@ -1114,7 +1126,8 @@ igm_save_row:
 	bx		lr
 	.ltorg
 igm_digits:						@; rows of 3 squares, lowest bit first
-	.hword	0x7B6F,0x7493,0x73E7,0x79E7,0x49ED,0x79CF,0x7BCF,0x4927,0x7BEF,0x79EF
+	.hword	0x7B6F,0x7493,0x73E7,0x79E7,0x49ED,0x79CF,0x7BCF,0x4927,0x7BEF,0x79EF,0x01C0	@; and a dash
+	.align 2
 igm_names:
 	.word	w_return-igm_names, w_save-igm_names, w_savequit-igm_names, w_load-igm_names, w_quit-igm_names, w_cheats-igm_names
 	.align

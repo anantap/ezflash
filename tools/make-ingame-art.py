@@ -3,9 +3,10 @@
 
 The in-game menu runs inside the game, from code the kernel copies onto the
 end of the ROM, so it can't use the kernel's font routines. It draws a few
-fixed words instead, from the letters they need, prerendered here in Geist at
-the menu's size: 2 bits a pixel (4 shades, lowest bits first), each letter cut
-to its box. At this size 4 shades look the same as 16, at half the room.
+fixed words instead, from the letters they need, prerendered here in Geist
+Pixel at the kernel menu's size: 2 bits a pixel (lowest bits first), each
+letter cut to its box. Geist Pixel is drawn without grey edges, so a pixel is
+off or full (0 or 3).
 
 Room is tight: the kernel keeps 0x1000 bytes at the end of a game for the
 whole patch (PATCH_LENGTH in GBApatch.c), so the letters are stored once and
@@ -20,14 +21,15 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT = os.path.join(ROOT, "assets/fonts/geist/Geist-Regular.ttf")
+FONT = os.path.join(ROOT, "assets/fonts/geist/GeistPixel-Square.ttf")
 OUT = os.path.join(ROOT, "omega/source/ingame_menu_art.inc")
-SIZE = 12          # as the kernel menu's names (ui_font_body)
+SIZE = 0.625 * 1000 / 38   # as the kernel menu's names (ui_font_body): 5/8 of a dot a pixel
+SMALL = 0.5 * 1000 / 38    # as its small titles (ui_font_small), tracked 1 px
 WORD_H = 16        # rows a word may take: from BASE above the baseline to 4 under it
-BASE = 12
+BASE = 13          # capitals 12 px, round ones a pixel over
 
 WORDS = [
-    ("w_paused", "Paused"),
+    ("w_paused", "PAUSED"),        # the title, in the small font
     ("w_return", "Return to game"),
     ("w_quit", "Quit to menu"),
     ("w_save", "Save and continue"),
@@ -36,12 +38,12 @@ WORDS = [
     ("w_cheats", "Cheats"),
     ("w_on", "On"),
     ("w_off", "Off"),
-    ("w_saving", "Saving"),
     ("w_saved", "Saved"),
     ("w_loading", "Loading"),
 ]
 
-COLOURS = [("c_ink", (242, 242, 242)), ("c_mute", (139, 139, 139))]
+SMALL_WORDS = {"w_paused"}
+COLOURS = [("c_ink", (255, 255, 255)), ("c_mute", (139, 139, 139))]
 
 
 def bgr15(r, g, b):
@@ -51,7 +53,9 @@ def bgr15(r, g, b):
 def glyph(c, font):
     """A letter at pen x 0, baseline BASE: its box, as (dx, dy, w, h, data)."""
     im = Image.new("L", (32, WORD_H + 8), 0)
-    ImageDraw.Draw(im).text((8, BASE), c, font=font, fill=255, anchor="ls")
+    d = ImageDraw.Draw(im)
+    d.fontmode = "1"
+    d.text((8, BASE), c, font=font, fill=255, anchor="ls")
     x0, y0, x1, y1 = im.getbbox()
     assert y1 <= WORD_H, c                    # nothing hangs below the rows kept
     px = im.load()
@@ -67,8 +71,8 @@ def glyph(c, font):
 
 
 def main():
-    font = ImageFont.truetype(FONT, SIZE)
-    letters = sorted(set("".join(t for _, t in WORDS)) - {" "})
+    fonts = {0: ImageFont.truetype(FONT, SIZE), 1: ImageFont.truetype(FONT, SMALL)}
+    letters = sorted({(n in SMALL_WORDS, c) for n, t in WORDS for c in t} - {(0, " "), (1, " ")})
     lines = [
         "@ Made by tools/make-ingame-art.py: the in-game menu's words and colours.",
         "@ #included by gba_rts_patch.s.",
@@ -87,26 +91,28 @@ def main():
         lines.append("\t.hword " + ",".join(f"0x{v:04X}" for v in shades))
     size = 0
     for name, text in WORDS:
+        sm = name in SMALL_WORDS
+        font, track = fonts[sm], (1 if sm else 0)
         pairs = []
         for i, c in enumerate(text):
             if c != " ":
-                pairs += [round(font.getlength(text[:i])), letters.index(c)]
-        width = round(font.getlength(text))
+                pairs += [round(font.getlength(text[:i])) + track * i, letters.index((sm, c))]
+        width = round(font.getlength(text)) + track * (len(text) - 1)
         lines.append(f"\t.equ {name}_w, {width}")
         lines.append(f"{name}:\t@ {text}")
         lines.append(f"\t.hword {width}")
         lines.append("\t.byte " + ",".join(map(str, pairs + [255])))
         lines.append("\t.align 1")
         size += 2 + len(pairs) + 1 + 1
-    blobs = [glyph(c, font) for c in letters]
-    lines.append("igm_letter_at:\t@ " + "".join(letters))
+    blobs = [glyph(c, fonts[sm]) for sm, c in letters]
+    lines.append("igm_letter_at:\t@ " + "".join(c for _, c in letters))
     offs, at = [], 0
     for dx, dy, w, h, data in blobs:
         offs.append(at)
         at += 4 + len(data)
     lines.append("\t.hword " + ",".join(map(str, offs)))
     lines.append("igm_letters:")
-    for c, (dx, dy, w, h, data) in zip(letters, blobs):
+    for (_, c), (dx, dy, w, h, data) in zip(letters, blobs):
         lines.append(f"\t.byte {w},{h},{dx},{dy}\t@ {c}")
         for i in range(0, len(data), 16):
             lines.append("\t.byte " + ",".join(f"0x{v:02X}" for v in data[i:i + 16]))
