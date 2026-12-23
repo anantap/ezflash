@@ -3,10 +3,9 @@
 
 The in-game menu runs inside the game, from code the kernel copies onto the
 end of the ROM, so it can't use the kernel's font routines. It draws a few
-fixed words instead, from the letters they need, prerendered here in Geist
-Pixel at the kernel menu's size: 2 bits a pixel (lowest bits first), each
-letter cut to its box. Geist Pixel is drawn without grey edges, so a pixel is
-off or full (0 or 3).
+fixed words instead, from the letters they need, prerendered here in Geist at
+the menu's size: 2 bits a pixel (4 shades, lowest bits first), each letter cut
+to its box. At this size 4 shades look the same as 16, at half the room.
 
 Room is tight: the kernel keeps 0x1000 bytes at the end of a game for the
 whole patch (PATCH_LENGTH in GBApatch.c), so the letters are stored once and
@@ -21,12 +20,12 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FONT = os.path.join(ROOT, "assets/fonts/geist/GeistPixel-Square.ttf")
+FONT = os.path.join(ROOT, "assets/fonts/geist/Geist-Regular.ttf")
 OUT = os.path.join(ROOT, "omega/source/ingame_menu_art.inc")
-SIZE = 0.625 * 1000 / 38   # as the kernel menu's names (ui_font_body): 5/8 of a dot a pixel
-SMALL = 0.5 * 1000 / 38    # as its small titles (ui_font_small), tracked 1 px
+SIZE = 12          # as the kernel menu's names (ui_font_body)
+SMALL = 8          # as its small titles (ui_font_small), tracked 1 px
 WORD_H = 16        # rows a word may take: from BASE above the baseline to 4 under it
-BASE = 13          # capitals 12 px, round ones a pixel over
+BASE = 12
 
 WORDS = [
     ("w_paused", "PAUSED"),        # the title, in the small font
@@ -38,6 +37,7 @@ WORDS = [
     ("w_cheats", "Cheats"),
     ("w_on", "On"),
     ("w_off", "Off"),
+    ("w_saving", "Saving"),
     ("w_saved", "Saved"),
     ("w_loading", "Loading"),
 ]
@@ -53,9 +53,7 @@ def bgr15(r, g, b):
 def glyph(c, font):
     """A letter at pen x 0, baseline BASE: its box, as (dx, dy, w, h, data)."""
     im = Image.new("L", (32, WORD_H + 8), 0)
-    d = ImageDraw.Draw(im)
-    d.fontmode = "1"
-    d.text((8, BASE), c, font=font, fill=255, anchor="ls")
+    ImageDraw.Draw(im).text((8, BASE), c, font=font, fill=255, anchor="ls")
     x0, y0, x1, y1 = im.getbbox()
     assert y1 <= WORD_H, c                    # nothing hangs below the rows kept
     px = im.load()

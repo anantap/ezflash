@@ -38,11 +38,7 @@ has an extra LED page.
 | ![](docs/omega/13-loading.png) |
 
 Two screens side by side, in the look of [Ukur](https://github.com/anantap/ukur):
-black, no icons, all in Geist Pixel (Square, from Ukur): names at 5/8 of the
-font's own dot size, capitals 12 px, the only size below full where its
-letters keep every stroke (at half size "n", "r" and "9" break); the small
-grey titles at half size, where capitals still hold. It is drawn without grey
-edges, as a pixel font. **Home** is on the left, its names against its
+black, Geist type, no icons. **Home** is on the left, its names against its
 right edge: Continue, Recently played, Favourites, All games, Settings. The
 **list** Home opens is on the right, its names against its left edge. Opening
 a list slides the view across, and the two tick scales pass each other at the
@@ -103,9 +99,9 @@ cart's memory timings (`sim/perf.sh`):
 
 | | Work per frame (of 228 scanlines) |
 |---|---|
-| List gliding | 46 on average, 176 at most |
+| List gliding | 46 on average, 186 at most |
 | Screen slide | 28 on average, 207 at most |
-| Drawing a row | 35 on average, 58 at most |
+| Drawing a row | 34 on average, 66 at most |
 | VBlank work | 9 on average, 43 at most |
 | 400-game folder | read in 1.6 s, a piece per frame; nothing waits for it |
 
@@ -122,7 +118,7 @@ settles; the lists keep `rule_spring()`.
 | ![](docs/omega/20-ingame-menu.png) | ![](docs/omega/21-ingame-saved.png) | ![](docs/omega/22-ingame-cheats.png) |
 
 The menu that opens over a game (the menu keys from Settings) is drawn like
-the launcher's lists: a small grey PAUSED, the rows in Geist Pixel, a tick
+the launcher's lists: a small grey PAUSED, the rows in Geist, a tick
 scale on the left, and on the row you're on the white line and the violet
 square. Rows are 22 px apart here, so six fit.
 Up / down choose (they wrap), A does it. It opens on **Return to game**, so A,
@@ -131,8 +127,7 @@ like B, goes back.
 
 - Rows: Return to game, **Save and continue**, **Save and quit**, Load state,
   Quit to menu, and Cheats.
-- **Save and continue** saves, shows "--" and then counts down from 10 on
-  the right of its row (in square digits), then goes
+- **Save and continue** saves, says Saving and counts down from 10, then goes
   back to the game by itself. **Save and quit** does the same, then quits to
   the launcher (where Continue picks it up). Move the square
   off the row while it counts and the menu stays open instead. Until the count
@@ -159,9 +154,8 @@ like B, goes back.
 - Its drawing, names and order are new, and so are the two save rows.
   What is saved and loaded, and where, is EZ-FLASH's own code, as before: the menu is hand-written ARM (`omega/source/gba_rts_patch.s`) that the
   kernel copies onto the end of each game. The stock kernel kept 4 KB free there;
-  this one keeps what the menu needs (4.4 KB, `PATCH_LENGTH` in `GBApatch.c`).
-  The words are prerendered Geist Pixel letters, each pixel on or off
-  (`tools/make-ingame-art.py`),
+  this one keeps what the menu needs (4.2 KB, `PATCH_LENGTH` in `GBApatch.c`).
+  The words are prerendered letters in 4 shades (`tools/make-ingame-art.py`),
   and `tools/build.sh` stops past 5 KB, to leave room for cheats.
 - It opens when Save state is on together with Quit to menu or Sleep (or with
   cheats). With Quit to menu on and Save state off, the menu keys quit straight

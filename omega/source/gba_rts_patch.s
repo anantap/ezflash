@@ -825,15 +825,15 @@ CheatONOFF:
 	.word	 0x03007FE0
 	@;===================================================	
 @;===================================================
-@; The drawing of the menu: words prerendered in Geist Pixel
+@; The drawing of the menu: words prerendered in Geist
 @; (ingame_menu_art.inc) on black, in the kernel launcher's layout: a small
 @; grey title, the names from x 28, a tick scale at x 8 (a tick per row, a
 @; short one between), and on the chosen row an 8 px white line on the scale
 @; and Ukur's violet square.
-IGM_BASE	= 13		@; rows of a word above its baseline (tools/make-ingame-art.py)
-IGM_TITLE	= 18		@; baseline of PAUSED: its capitals from y 8
-IGM_ROW0	= 32		@; top of the first row (a row: 16 px, names on baseline 13)
-IGM_ROW		= 22		@; six rows fit: the last one's capitals end at y 154
+IGM_BASE	= 12		@; rows of a word above its baseline (tools/make-ingame-art.py)
+IGM_TITLE	= 16		@; baseline of PAUSED, as the launcher's titles
+IGM_ROW0	= 32		@; top of the first row (a row: 16 px, names on baseline 12)
+IGM_ROW		= 22		@; six rows fit: the last one's names end at y 154
 IGM_TICK	= 0x35AD	@; #6A6A6A, a row's tick
 IGM_TICK2	= 0x1CE7	@; #3C3C3C, the ticks between
 IGM_BLUE	= 0x7DEF	@; #7C7CFF, the square of Ukur
@@ -964,7 +964,7 @@ igm_draw:
 	ldr		r0,[r6,r4,lsl #2]
 	add		r0,r6,r0
 	mov		r1,#28
-	add		r2,r5,#(13-IGM_BASE)
+	add		r2,r5,#(12-IGM_BASE)
 	adrl	r3,c_mute
 	cmp		r4,r11
 	subeq	r3,r3,#8			@; c_ink: just before c_mute
@@ -1020,11 +1020,11 @@ igm_right:						@; word r0, shades r3
 	ldrh	r1,[r0]
 	rsb		r1,r1,#232
 igm_right_at:
-	add		r2,r5,#(13-IGM_BASE)
+	add		r2,r5,#(12-IGM_BASE)
 	b		igm_word
 
 @; On the right of Save state (r5: its top): Off, or by r10 nothing (0), Saved
-@; (1) or the seconds still to wait while saving (seconds << 8 | frames).
+@; (1) or Saving with the seconds still to wait (seconds << 8 | frames).
 igm_status:						@; few registers: below 0x3007EFC are the sound DMAs
 	stmfd	sp!,{r6,lr}
 	ldr		r0,RTS_switch
@@ -1037,18 +1037,20 @@ igm_status:						@; few registers: below 0x3007EFC are the sound DMAs
 	cmp		r10,#1
 	bleq	igm_right
 	ldmfd	sp!,{r6,pc}
-1:	cmp		r6,#10				@; Saving: the seconds alone, the name is long; right to
-	mov		r1,#226				@; left: 10 is a 0 and a 1, before the count (0x80) "--"
-	movgt	r0,#10
+1:	adrl	r0,w_saving
+	mov		r1,#(210-w_saving_w)
+	bl		igm_right_at
+	cmp		r6,#10				@; right to left: 10 is a 0, and a 1 before it
+	mov		r1,#226
+	bgt		3f
 	moveq	r0,#0
-	movlt	r0,r6
+	movne	r0,r6
 	bl		igm_digit
 	cmp		r6,#10
 	mov		r1,#218
-	moveq	r0,#1
-	movgt	r0,#10
-	blge	igm_digit
-	ldmfd	sp!,{r6,pc}
+	mov		r0,#1
+	bleq	igm_digit
+3:	ldmfd	sp!,{r6,pc}
 
 @; digit r0 at x r1 in the row at r5: 3 x 5 squares of 2 pixels
 igm_digit:
@@ -1099,9 +1101,9 @@ igm_tick:
 	mov		r5,#IGM_ROW
 	mov		r1,#IGM_ROW0
 	mla		r5,r0,r5,r1
-	mov		r0,#184			@; right of the longest name (ends at x 172)
+	mov		r0,#150			@; right of the longest name (ends at x 129)
 	add		r1,r5,#1
-	mov		r2,#48
+	mov		r2,#82
 	mov		r3,#16
 	mov		r12,#0
 	bl		igm_fill
@@ -1126,7 +1128,7 @@ igm_save_row:
 	bx		lr
 	.ltorg
 igm_digits:						@; rows of 3 squares, lowest bit first
-	.hword	0x7B6F,0x7493,0x73E7,0x79E7,0x49ED,0x79CF,0x7BCF,0x4927,0x7BEF,0x79EF,0x01C0	@; and a dash
+	.hword	0x7B6F,0x7493,0x73E7,0x79E7,0x49ED,0x79CF,0x7BCF,0x4927,0x7BEF,0x79EF
 	.align 2
 igm_names:
 	.word	w_return-igm_names, w_save-igm_names, w_savequit-igm_names, w_load-igm_names, w_quit-igm_names, w_cheats-igm_names

@@ -51,11 +51,11 @@ static const Row rows[] = {
 	{ VALUE, S_NONE, "Open or play", "A  RIGHT" },
 	{ VALUE, S_NONE, "Back", "B  LEFT" },
 	{ VALUE, S_NONE, "Jump a letter", "L  R" },
-	{ VALUE, S_NONE, "Favourite", "L+SELECT" },
-	{ VALUE, S_NONE, "Resume game", "SELECT" },
-	{ VALUE, S_NONE, "Play without add-ons", "SELECT+A" },
-	{ VALUE, S_NONE, "Multiboot", "L+A" },
-	{ VALUE, S_NONE, "Delete file", "L+START" },
+	{ VALUE, S_NONE, "Favourite", "L + SELECT" },
+	{ VALUE, S_NONE, "Resume save state", "SELECT" },
+	{ VALUE, S_NONE, "Play without add-ons", "SELECT + A" },
+	{ VALUE, S_NONE, "Multiboot", "L + A" },
+	{ VALUE, S_NONE, "Delete file", "L + START" },
 	{ VALUE, S_NONE, "Settings", "START" },
 	{ VALUE, S_NONE, "Change a setting", "LEFT  RIGHT" },
 	{ VALUE, S_NONE, "Save settings", "START" },
@@ -130,7 +130,7 @@ static void keys_text(const u8 *k, char *out)
 {
 	out[0] = 0;
 	for (int i = 0; i < 3; i++) {
-		if (i) strcat(out, "+");
+		if (i) strcat(out, " + ");
 		strcat(out, k[i] < 10 ? KEY_NAME[k[i]] : "?");
 	}
 }
