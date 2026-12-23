@@ -37,8 +37,10 @@ GAMES = [
     ("GB", "Retro Runner.gb",              None, None, 1, None),
     ("NES", "Cloud Hopper.nes",            None, None, 1, None),
     ("NES", "Dungeon Bell.nes",            None, None, 1, None),
+    ("A Folder With A Very Long Name For Testing How Titles Are Cut", "The Legend of the Extraordinarily Long Game Name That Never Ends (Europe) (En,Fr,De,Es,It).gba", None, None, 1, None),
 ]
-FOLDERS = ["Favorites", "Homebrew", "Homebrew/Jam entries", "GB", "NES", "SAVER", "IMGS"]
+FOLDERS = ["Favorites", "Homebrew", "Homebrew/Jam entries", "GB", "NES", "SAVER", "IMGS", "Empty",
+           "A Folder With A Very Long Name For Testing How Titles Are Cut"]
 RECENT = ["/Kitsune Moon Quest.gba", "/Astro Courier.gba", "/Harbor Town Story.gba",
           "/Homebrew/Starfield Shooter.gba", "/Beetle Kart Advance.gba"]
 
@@ -121,9 +123,11 @@ def main(out):
                 names.append(n)
             for k in range(0, len(names), 50):
                 mt("mcopy", "-i", img, *names[k:k + 50], "::/Library/")
-        rp = os.path.join(tmp, "recent.txt")
-        open(rp, "w").write("".join(p + "\n" for p in RECENT))
-        mt("mcopy", "-i", img, rp, "::/SAVER/Recently play.txt")
+        # EZ_SIM_FRESH=1: a card nothing has been played from yet
+        if not os.environ.get("EZ_SIM_FRESH"):
+            rp = os.path.join(tmp, "recent.txt")
+            open(rp, "w").write("".join(p + "\n" for p in RECENT))
+            mt("mcopy", "-i", img, rp, "::/SAVER/Recently play.txt")
 
         # Sparse: magic, sector count, n, n sector numbers, n sectors.
         raw = open(img, "rb").read()

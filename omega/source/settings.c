@@ -1,8 +1,7 @@
-// Settings as a Ukur-style list: grey section labels, hairlines between rows,
-// the name on the left and its value on the right. Up/down moves between rows
-// (and up from the first to Save), left/right changes the row, A flips on/off.
-// Nothing is written until Save; then the stock kernel's own save_set_info()
-// stores it in the cart's settings block, and the clock is set if it changed.
+// Settings: the rows, their values and what the keys do to them. The browser
+// draws them as one of its lists (browse.c). Nothing is written until
+// set_save(); then the stock kernel's own save_set_info() stores it in the
+// cart's settings block, and the clock is set if it changed.
 #include <gba_base.h>
 #include <gba_input.h>
 #include <gba_systemcalls.h>
@@ -48,30 +47,24 @@ static const Row rows[] = {
 	{ KEYS, S_SLEEPKEYS, "Sleep keys", 0 },
 	{ KEYS, S_MENUKEYS, "Menu keys", 0 },
 	{ HEAD, S_NONE, "Buttons", 0 },
-	{ VALUE, S_NONE, "Folders or games", "UP  DOWN" },
-	{ VALUE, S_NONE, "Slide", "LEFT  RIGHT" },
+	{ VALUE, S_NONE, "Move", "UP  DOWN" },
+	{ VALUE, S_NONE, "Open or play", "A  RIGHT" },
+	{ VALUE, S_NONE, "Back", "B  LEFT" },
 	{ VALUE, S_NONE, "Jump a letter", "L  R" },
-	{ VALUE, S_NONE, "Open or play", "A" },
+	{ VALUE, S_NONE, "Favourite", "L + SELECT" },
 	{ VALUE, S_NONE, "Resume save state", "SELECT" },
 	{ VALUE, S_NONE, "Play without add-ons", "SELECT + A" },
-	{ VALUE, S_NONE, "Back", "B" },
+	{ VALUE, S_NONE, "Multiboot", "L + A" },
+	{ VALUE, S_NONE, "Delete file", "L + START" },
 	{ VALUE, S_NONE, "Settings", "START" },
+	{ VALUE, S_NONE, "Change a setting", "LEFT  RIGHT" },
 	{ VALUE, S_NONE, "Save settings", "START" },
 	{ VALUE, S_NONE, "Leave unsaved", "B" },
 	{ VALUE, S_NONE, "Section back / on", "L  R" },
-	{ VALUE, S_NONE, "Multiboot", "L + A" },
-	{ VALUE, S_NONE, "Delete file", "L + START" },
 	{ HEAD, S_NONE, "About", 0 },
 	{ VALUE, S_NONE, "Version", 0 },
 };
 #define NROWS ((int)(sizeof rows / sizeof rows[0]))
-
-// layout
-#define ROW      24
-#define LIST_Y   32
-#define LIST_H   (UI_H - LIST_Y)
-#define RIGHT    (UI_W - UI_M)
-#define STEP_X   192          // a stepper's value; "-" 32 px left of it, "+" at the right edge
 
 // ---- the values being edited ----------------------------------------------------
 
@@ -238,151 +231,60 @@ static void change(const Row *r, int d)
 	}
 }
 
-// ---- drawing ---------------------------------------------------------------------
+// ---- what the browser asks ------------------------------------------------------
 
-// Ukur's square, marking the setting you're on: in the margin, so the names don't move
-static void mark(int base) { ui_fill(7, base - 8, 5, 5, UI_BLUE); }
-
-static void row_value(const Row *r, int base, int focus)
+void set_open(void) { load(); }
+int  set_count(void) { return NROWS; }
+int  set_head(int i) { return rows[i].kind == HEAD; }
+const char *set_name(int i) { return row_name(&rows[i]); }
+// the row's value as text, "" for none; *on: white (a switch that is on)
+void set_value(int i, char *t, int *on)
 {
-	char t[40];
+	const Row *r = &rows[i];
+	*on = 0; t[0] = 0;
 	switch (r->kind) {
-	case TOGGLE:
-		ui_name(RIGHT, base, val[r->id] ? "On" : "Off", val[r->id] ? UI_INK : UI_MUTE, 2);
-		break;
-	case CHOICE: {
-		static const char *const opt[2] = { "English", "\xD6\xD0\xCE\xC4" };   // 中文
-		int x = RIGHT;
-		for (int j = 1; j >= 0; j--) {
-			int sel = val[r->id] == j;
-			x -= ui_name(x, base, opt[j], sel ? UI_INK : UI_MUTE, 2) + 16;
-		}
-		break;
-	}
+	case TOGGLE: strcpy(t, val[r->id] ? "On" : "Off"); *on = val[r->id]; break;
+	case CHOICE: strcpy(t, val[r->id] ? "\xD6\xD0\xCE\xC4" : "English"); break;   // Chinese, in GBK
 	case STEP: {
 		int v = val[r->id];
 		if (r->id == S_MONTH) strcpy(t, MONTHS[v - 1]);
 		else if (r->id == S_YEAR) sprintf(t, "%d", 2000 + v);
 		else if (r->id == S_HOUR || r->id == S_MIN) sprintf(t, "%02d", v);
 		else sprintf(t, "%d", v);
-		ui_name(STEP_X - 32, base, "-", focus && v > range_lo(r->id) ? UI_INK : UI_FAINT, 1);
-		ui_name(STEP_X, base, t, UI_INK, 1);
-		ui_name(RIGHT - 4, base, "+", focus && v < range_hi(r->id) ? UI_INK : UI_FAINT, 1);
 		break;
 	}
-	case KEYS:
-		keys_text(r->id == S_SLEEPKEYS ? keys_sleep : keys_menu, t);
-		ui_name(RIGHT, base, t, UI_INK, 2);
-		break;
+	case KEYS: keys_text(r->id == S_SLEEPKEYS ? keys_sleep : keys_menu, t); break;
 	case VALUE:
-		if (r->value) ui_name(RIGHT, base, r->value, UI_INK, 2);
-		else { sprintf(t, "K 1.10  FW %d", Read_FPGA_ver()); ui_name(RIGHT, base, t, UI_INK, 2); }
+		if (r->value) strcpy(t, r->value);
+		else sprintf(t, "K 1.10  FW %d", Read_FPGA_ver());
 		break;
 	}
 }
-
-static int focus, scroll, scroll_to, saved;
-
-static void draw(void)
+// left / right (d -1 / 1) and A (d 0: flips a switch). Returns 1 if anything changed.
+int set_change(int i, int d)
 {
-	ui_bg(0, 0, UI_W, UI_H);
-	int y = LIST_Y - scroll;
-	for (int i = 0; i < NROWS; i++, y += ROW) {
-		if (y + ROW <= LIST_Y || y >= UI_H) continue;
-		const Row *r = &rows[i];
-		if (r->kind == HEAD) ui_label(UI_M + 2, y + ROW - 7, r->name, UI_MUTE, 0);
-		else {
-			int on = i == focus, base = y + 16;
-			ui_name(UI_M, base, row_name(r), on ? UI_INK : UI_MUTE, 0);
-			row_value(r, base, on);
-			if (on) mark(base);
-		}
-		ui_fill(UI_M, y + ROW - 1, UI_W - 2 * UI_M, 1, UI_HAIR);
-	}
-	// the top: rows scroll under it
-	ui_bg(0, 0, UI_W, LIST_Y);
-	ui_name(UI_CX, UI_TOP_BASE, "Settings", UI_INK, 1);
-	ui_name(UI_M, UI_TOP_BASE, saved ? "Saved" : "Save", focus < 0 || saved ? UI_INK : UI_MUTE, 0);
-	if (focus < 0 && !saved) mark(UI_TOP_BASE);
-	ui_present_all();
+	const Row *r = &rows[i];
+	int before[S_NONE];
+	u8 ks[3], km[3];
+	memcpy(before, val, sizeof val); memcpy(ks, keys_sleep, 3); memcpy(km, keys_menu, 3);
+	if (d == 0) { if (r->kind == TOGGLE) val[r->id] = !val[r->id]; }
+	else change(r, d);
+	return memcmp(before, val, sizeof val) || memcmp(ks, keys_sleep, 3) || memcmp(km, keys_menu, 3);
 }
-
-static int next_row(int i, int d)
+void set_save(void) { save(); }
+// L / R: the first setting of the previous / next section
+int set_section(int i, int d)
 {
-	for (int j = i + d; j >= 0 && j < NROWS; j += d)
-		if (rows[j].kind != HEAD) return j;
-	return d < 0 ? -1 : i;
-}
-
-// L / R: to the first setting of the previous / next section, its label at the top
-static void jump_section(int d)
-{
-	int h = -1;                                       // the section the focus is in
-	for (int i = 0; i < focus; i++) if (rows[i].kind == HEAD) h = i;
+	int h = -1;
+	for (int j = 0; j <= i && j < NROWS; j++) if (rows[j].kind == HEAD) h = j;
 	int to = -1;
 	if (d > 0) {
-		for (int i = (h < 0 ? 0 : h + 1); i < NROWS; i++) if (rows[i].kind == HEAD) { to = i; break; }
-	} else if (focus >= 0) {
-		to = h;
-		for (int i = h - 1; i >= 0; i--) if (rows[i].kind == HEAD) { to = i; break; }
+		for (int j = h + 1; j < NROWS; j++) if (rows[j].kind == HEAD) { to = j; break; }
+	} else {
+		for (int j = h - 1; j >= 0; j--) if (rows[j].kind == HEAD) { to = j; break; }
+		if (to < 0) to = h;
 	}
-	if (to < 0) return;
-	focus = next_row(to, 1);
-	scroll_to = to * ROW;
-	if (scroll_to > NROWS * ROW - LIST_H) scroll_to = NROWS * ROW - LIST_H;
-}
-
-static void keep_in_view(void)
-{
-	if (focus < 0) { scroll_to = 0; return; }
-	int top = (focus > 0 && rows[focus - 1].kind == HEAD ? focus - 1 : focus) * ROW;
-	int bottom = (focus + 1) * ROW;
-	if (top < scroll_to) scroll_to = top;
-	if (bottom > scroll_to + LIST_H) scroll_to = bottom - LIST_H;
-}
-
-void settings_screen(void)
-{
-	load();
-	focus = next_row(-1, 1);
-	scroll = scroll_to = 0;
-	saved = 0;
-	setRepeat(14, 4);
-	scanKeys();                                       // the START that opened this is not a press here:
-	keysDown(); keysUp(); keysDownRepeat();           // libgba keeps presses until they're read
-	draw();
-	ui_fade_in();                                     // the browser faded out to open this
-	while (1) {
-		VBlankIntrWait();
-		scanKeys();
-		u16 down = keysDown(), rep = keysDownRepeat();
-		if (saved) {
-			if (++saved > 24) break;                  // "Saved" for a moment, then back
-			continue;
-		}
-		int dirty = 0;
-		if ((down & KEY_START) || ((down & KEY_A) && focus < 0)) {
-			save();
-			saved = 1;
-			draw();
-			continue;
-		}
-		if (down & KEY_B) break;                      // leave without saving
-		if (rep & KEY_UP) { focus = focus < 0 ? -1 : next_row(focus, -1); dirty = 1; }
-		if (rep & KEY_DOWN) { focus = next_row(focus, 1); dirty = 1; }
-		if (down & (KEY_L | KEY_R)) { jump_section(down & KEY_L ? -1 : 1); dirty = 1; }
-		if (focus >= 0) {
-			const Row *r = &rows[focus];
-			if (rep & (KEY_LEFT | KEY_RIGHT)) { change(r, (rep & KEY_LEFT) ? -1 : 1); dirty = 1; }
-			if ((down & KEY_A) && r->kind == TOGGLE) { val[r->id] = !val[r->id]; dirty = 1; }
-		}
-		keep_in_view();
-		if (scroll != scroll_to) {
-			int d = scroll_to - scroll;
-			scroll += d / 3 ? d / 3 : (d > 0 ? 1 : -1);
-			dirty = 1;
-		}
-		if (dirty) draw();
-	}
-	ui_clock_on = 1;
+	if (to < 0) return i;
+	for (int j = to; j < NROWS; j++) if (rows[j].kind != HEAD) return j;
+	return i;
 }

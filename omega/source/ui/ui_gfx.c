@@ -307,29 +307,6 @@ void ui_present(int x, int y, int w, int h)
 		dmaCopy(ui_buf + j * UI_W + x, vram + j * UI_W + x, w * 2);
 }
 
-// The strip lives in IWRAM: drawing there is several times quicker than in
-// the EWRAM buffer, so screens that redraw every frame draw in strips.
-static u16 strip[UI_W * UI_STRIP_H] __attribute__((aligned(4)));
-static int strip_y;
-
-void ui_strip_begin(int y, int h)
-{
-	if (h > UI_STRIP_H) h = UI_STRIP_H;
-	strip_y = y;
-	ui_buf = strip - y * UI_W;
-	ui_y0 = y; ui_y1 = y + h;
-	static u32 zero;                    // in RAM: DMA can't hold a fixed address in cart ROM
-	DMA3COPY(&zero, strip, DMA_SRC_FIXED | DMA32 | (h * UI_W / 2));
-}
-
-void ui_strip_end(void)
-{
-	int h = ui_y1 - ui_y0;
-	if (!ui_hold) dmaCopy(strip, (u16 *)0x06000000 + strip_y * UI_W, h * UI_W * 2);
-	ui_buf = (u16 *)pReadCache;
-	ui_y0 = 0; ui_y1 = UI_H;
-}
-
 void ui_present_all(void)
 {
 	if (!ui_hold) dmaCopy(ui_buf, (u16 *)0x06000000, UI_W * UI_H * 2);

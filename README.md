@@ -8,96 +8,108 @@ There are two carts and two kernels, and a kernel only runs on its own cart:
 
 | Cart | Folder | Kernel it started from | Upgrade file | Look |
 |---|---|---|---|---|
-| **Omega** (original) | `omega/` | k1.10 | `out/ezkernel.bin` | slide rule, after Ukur |
+| **Omega** (original) | `omega/` | k1.10 | `out/ezkernel.bin` | two-screen launcher, after Ukur |
 | **Omega DE** (Definitive Edition) | `kernel/` | k1.06 | `out/ezkernelnew.bin` | dark navy, box art cards |
 
 To tell them apart, open Settings: the original Omega shows something like
 `FW:9 K:1.09` at the top and has four tabs (SD, NOR, Settings, Help); the DE
 has an extra LED page.
 
-## Original Omega: the slide rule
+## Original Omega: the launcher
 
-| Stock | New |
+| Stock | New: Home |
 |---|---|
-| ![stock](docs/omega/stock.png) | ![new](docs/omega/02-games.png) |
+| ![stock](docs/omega/stock.png) | ![new](docs/omega/01-home.png) |
 
-| Inside a folder | Recently played | Settings |
+| Opening a list | Recently played | All games (a favourite's tick is violet) |
 |---|---|---|
-| ![](docs/omega/05-in-homebrew.png) | ![](docs/omega/08-recent.png) | ![](docs/omega/10-settings.png) |
+| ![](docs/omega/02-slide.png) | ![](docs/omega/03-recent.png) | ![](docs/omega/04-all-games.png) |
 
-| Settings, In game | Loading, with add-ons |
-|---|---|
-| ![](docs/omega/11-settings-in-game.png) | ![](docs/omega/13-loading.png) |
+| A folder, long names | Favourites | Settings |
+|---|---|---|
+| ![](docs/omega/05-folder.png) | ![](docs/omega/06-favourites.png) | ![](docs/omega/07-settings.png) |
 
-After the slide rule in [Ukur](https://github.com/anantap/ukur): folders on the
-top scale, that folder's games on the bottom one, a white line where you are,
-and Ukur's blue square marking which scale moves. Black, Geist type, no icons.
+| Settings, In game | An empty folder | Nothing played yet | 400 games |
+|---|---|---|---|
+| ![](docs/omega/08-settings-in-game.png) | ![](docs/omega/09-empty-folder.png) | ![](docs/omega/10-nothing-played.png) | ![](docs/omega/11-big-folder.png) |
+
+| Loading, with add-ons |
+|---|
+| ![](docs/omega/13-loading.png) |
+
+Two screens side by side, in the look of [Ukur](https://github.com/anantap/ukur):
+black, Geist type, no icons. **Home** is on the left, its names against its
+right edge: Continue, Recently played, Favourites, All games, Settings. The
+**list** Home opens is on the right, its names against its left edge. Opening
+a list slides the view across, and the two tick scales pass each other at the
+seam like two halves of one ruler. The chosen row stays at one height and the
+list moves behind it, with an 8 px white line on the scale and Ukur's violet
+square beside the name. Rows are 24 px apart. The names fade out at the top
+and bottom edges.
 
 | Button | Does |
 |---|---|
-| Up / down | Folders or games |
-| Left / right | Slide; hold to go faster |
-| L / R | Back / on to the next first letter |
-| A | Open the folder, or play with the add-ons switched on in Settings |
+| Up / down | Move; hold to glide |
+| A or right | Open, or play with the add-ons switched on in Settings |
+| B or left | Back: up a folder, then to Home |
+| L / R | Back / on to the next first letter (in Settings: a section) |
+| L + SELECT | Add or take out a favourite |
 | SELECT | Resume the game from its save state |
 | SELECT + A | Play once without any add-ons |
-| B | Back to the folders, then up a folder |
-| START | Settings: A or START on **Save** keeps changes, B leaves without them |
+| START | Settings; in Settings, save (B leaves without saving) |
 | L + START | Delete the game (asks first) |
 | L + A | Multiboot, as in the stock kernel |
 
-- **Recently played** is the first folder; a folder's own games show under its
-  name, its subfolders beside it.
-- In Recently played a game's folder stands over its name ("Zelda" over "The
-  Minish Cap") when it adds something: not a folder that only
-  sorts ("Fighting", "NES", "Mario & Wario"), nor one the name already mentions
-  ("Spider-Man", "Spider-Man 2"). A name with a " - " takes two lines there. A name too wide for one line (200 px) goes over two: at its " - ", or
-  else at the space nearest the middle.
-- It opens on Recently played, on the game played last, so A carries on with it
-  (also after **Quit to menu** in a game, which restarts the kernel).
-- **Start screen:** switching on, when the game played last has a save
-  state, shows its name first: A continues it from that state (as SELECT does),
-  B goes to the browser, on that game. It doesn't show after **Quit to menu**:
-  that writes a mark into work RAM (`QUIT_MARK` in `ezkernel.h`) just before
-  it restarts the GBA, which switching off loses. It brings back the last save
-  state, not the moment of switching off: a GBA gets no warning of that.
-
-  ![](docs/omega/23-start.png)
-- The bottom line says what START does, and SELECT when the game on the line
-  has a save state. The clock is gone; it is still set in Settings, for games
-  that use it.
-- **SELECT** resumes: the game starts as always, and once its sound timer runs
-  (5 seconds at most) the in-game menu's code loads the state, once. A state
-  doesn't hold how that timer is set, so loading at power-on would cost the
-  sound. GBA games only, with Save state on. Resuming only reads the state: a
-  write to the cart's SRAM would make it copy the state to the SD card again
-  while the game reads it. `sim/ingame/state.sh` tests it in mGBA.
-- Settings is one list, after Ukur's Setup screen: language, clock and date,
-  game clock, the in-game add-ons (quit to menu, save state, sleep, patch engine), the
-  sleep and menu key combinations, the buttons, and the version.
-  The blue square marks the setting you're on; L and R jump a section back or on.
+- **Continue** is chosen when the cart switches on (and after **Quit to
+  menu** in a game, which restarts the kernel). A plays the game played last,
+  from its save state when it has one. It isn't there until a game has been
+  played.
+- **All games** is the card's folders and games; a folder ends in "/" and
+  opens in the same list. The kernel's own folders (SAVER, IMGS, RTS) are left
+  out.
+- **Favourites** are full paths, one a line, in `/Favourites.txt` on the
+  card, apart from the saves. A favourite whose file has gone is skipped. The
+  file is only written once the menu has run 12 s (a save state saved just
+  before Quit to menu could still be copying to the card), or as it leaves to
+  start a game.
+- **SELECT** resumes: the game starts as always, and once its sound timer
+  runs (5 seconds at most) the in-game menu's code loads the state, once. GBA
+  games only, with Save state on. `sim/ingame/state.sh` tests it in mGBA.
+- **Settings** is a list in the same layout, the values against the right
+  edge (a switch that is on in white): language, clock and date, game clock,
+  the in-game add-ons (quit to menu, save state, sleep, patch engine), the
+  sleep and menu key combinations, the buttons, and the version. Left and
+  right change the setting; START saves ("Saved", then Home).
 - The loading screen says which add-ons the game starts with.
 - **Not in this menu:** NOR (writing games to the cart's own memory), the
   per-game cheat picker, and choosing a save type by hand. The stock code for
   them is still there; a save type set in a game's `.mde` file still counts.
-- Each frame of sliding is drawn a few rows at a time in the GBA's fast
-  internal RAM and copied to the screen, top to bottom ahead of the LCD, so
-  nothing tears. The text code runs from that RAM too. In the emulator, at a
-  real cart's memory timings, a frame of sliding takes at most 186 of the 228
-  scanlines a frame has (games; folders 123), so it stays at 60 fps. Each
-  frame starts as soon as the LCD has passed the scales, so it is drawn before
-  the LCD comes by again. Moving between the scales redraws only the blue squares. Presses are caught in the
-  VBlank interrupt, so a slower frame can't drop one. `sim/perf.sh` measures it.
-- Sliding eases on a spring (a soft start, no snap at the end), and holding
-  left or right glides at a speed that builds up instead of stepping in beats.
-- A folder's games are read a piece per frame and sorted as they come, so a
-  big folder never freezes the menu, and moving on drops the read. The stock
-  bubble sort took 7 s on a 400-game folder in the emulator; it now loads in
-  about 1 s, and the games fade in. Settings and the loading screen fade
-  through black, by the GBA's own dimming.
-- `tools/build.sh omega perf` makes a test kernel (`out/perf/ezkernel.bin`)
-  that shows its slowest frame of sliding and its slowest folder load at the
-  bottom of the screen, to check a real cart keeps up.
+
+**How it stays at 60 fps.** The menu runs in the GBA's tile mode, so nothing
+is redrawn as it moves. Home and the list are each a background layer: a ring
+of rows of tiles (an item takes three of the map's 32 tile rows; ten items
+in a row never meet) that the GBA scrolls itself. A row is drawn once, when
+it comes near the screen, into a bitmap in fast internal RAM, two pixels a
+byte, then cut into tiles. The white line and the violet square are sprites;
+the seam between the screens is a window; the fades at the edges are the
+GBA's dimming, changed each scanline from a table by DMA. Registers, palettes
+and the map change only in the VBlank. The white of the chosen row is a
+palette, so it follows the list as it moves. In the emulator, at a real
+cart's memory timings (`sim/perf.sh`):
+
+| | Work per frame (of 228 scanlines) |
+|---|---|
+| List gliding | 46 on average, 186 at most |
+| Screen slide | 28 on average, 207 at most |
+| Drawing a row | 34 on average, 66 at most |
+| VBlank work | 9 on average, 43 at most |
+| 400-game folder | read in 1.6 s, a piece per frame; nothing waits for it |
+
+None of about 1,500 frames is missed, also while the big folder loads.
+Reading a folder stops in time for the next
+frame, and moving on drops the read. The slide is a softer spring than the
+lists' (about 1/3 s, no overshoot you can see), kept in 1/4096 px so it
+settles; the lists keep `rule_spring()`.
 
 ### In-game menu
 

@@ -62,6 +62,8 @@ void ui_status(const char *msg);                            // the small line un
 // brings it back (it does nothing unless the screen is dark).
 void ui_fade_out(void);
 void ui_fade_in(void);
+// The screen was made dark some other way (the browser, leaving tile mode).
+void ui_dark(void);
 // Dims rows y0..y1 by level (0 .. 16 black; 0 turns it off). Call in VBlank.
 void ui_band_dim(int y0, int y1, int level);
 #endif

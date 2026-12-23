@@ -45,11 +45,4 @@ extern int ui_hold;                                            // while set, ui_
 void ui_present(int x, int y, int w, int h);                   // buffer → screen
 void ui_present_all(void);
 
-// Draws straight to the screen, a few rows at a time, through a buffer in
-// fast IWRAM: begin clears it and limits drawing to those rows, end copies
-// them to the screen. Nothing reaches the off-screen buffer meanwhile.
-#define UI_STRIP_H 8
-void ui_strip_begin(int y, int h);
-void ui_strip_end(void);
-
 #endif

@@ -1,13 +1,24 @@
-// The slide-rule browser (see the prototype in the README). Two scales: the
-// folders of the current folder on top (with "Recently played" first on the
-// card's top level, and the folder itself when it holds games), the games of
-// the folder on the line below. Up/down picks the scale, left/right slides it,
-// L/R jump by first letter, A opens or plays, B goes back, START opens
-// Settings, SELECT resumes a
-// game from its save state, SELECT + A plays without add-ons, L + A multiboot, L + START deletes.
+// The launcher: two screens side by side. Home on the left (Continue,
+// Recently played, Favourites, All games, Settings), its names against its
+// right edge and its scale at its right edge; the list Home opens on the
+// right, names against its left edge and its scale at its left edge. Opening
+// a list slides the view from one to the other, so the two scales pass each
+// other at the seam.
+//
+// It runs in tile mode so that nothing is redrawn as it moves: each screen is
+// a background layer, a ring of 16 rows of tiles that the GBA scrolls itself;
+// a row is drawn once, when it comes near the screen. The white line and the
+// violet square are sprites, the seam between the screens is a window, the
+// fades at the top and bottom are the GBA's dimming, changed per scanline.
+//
+// Up/down moves, A or right opens or plays, B or left goes back, L / R jump a
+// letter, L + SELECT adds or removes a favourite, START opens Settings (and
+// saves there), SELECT resumes a game from its save state, SELECT + A plays
+// without add-ons, L + A multiboot, L + START deletes.
 #include <gba_base.h>
 #include <gba_input.h>
 #include <gba_video.h>
+#include <gba_dma.h>
 #include <gba_systemcalls.h>
 #include <gba_interrupt.h>
 #include <stdio.h>
@@ -17,333 +28,870 @@
 #include "lang.h"
 #include "browse.h"
 #include "settings.h"
+#include "ui/ui.h"
+#include "ui/tiles.h"
 #include "ui/rule.h"
 
 extern FM_FILE_FS pFilename_buffer[MAX_files];
 extern FM_Folder_FS pFolder[MAX_folder];
 extern u8 p_recently_play[10][512];
-extern u32 folder_total;
 extern FIL gfile;
 extern DIR dir;
 extern FILINFO fileinfo;
+extern FM_FILE_FS pFilename_temp;
 u32 get_count(void);
-void Sort_folder(u32 n);
-void Sort_file(u32 n);
 u32 Check_file_type(TCHAR *pfilename);
 
-// layout (as the prototype)
-#define DIR_BASE    32
-#define DIR_TICKS   52     // folder ticks stand above this, under the folder names
-#define GAME_BASE   88
-#define GAME_TICKS  60     // game ticks hang below this, over the game names
-#define LINE_Y      40
-#define LINE_H      32
-#define DOT_ABOVE   13     // 8 px over the folder names
-#define DOT_BELOW   101    // 8 px under the game names
-#define BAND_Y      8     // what is drawn each frame: under the top line ...
-#define BAND_H      112    // ... to just under the lower dot, below a second line
-#define BAND_MID    56     // folders above, games below: each half redraws on its own
-#define GAMES_Y     72     // the games names fade in below this (the centre line ends here)
-#define FADE_Y      16
-#define FADE_H      96
-#define PATH_BASE   12     // the folder you're in, at the top left
-#define HINT_Y      136    // the keys at the bottom: START at the left, SELECT at the right
-#define HINT_BASE   148
+// ---- layout ------------------------------------------------------------------------
 
-enum { T_RECENT, T_SELF, T_DIR };
+#define ROW        24       // one row every 24 px: three tile rows, the name in the first two
+#define SEL_Y      32       // top of the chosen name: it stays here and the list moves
+#define TOP_Y      24       // the list's names are hidden above this (its title is there);
+#define FADE_TOP   32       // Home's, which has none, come in from dark down to here
+#define FADE_BOT   144      // they go dark again from here ...
+#define FADE_END   160      // ... to the bottom
+#define HOME_X     8        // Home's rows start here: its names end at 212, its scale at 232
+#define LIST_X     24       // the list's rows: names from 28, its scale from 8
+#define NAME_W     204
 
+// ---- VRAM (mode 0) -----------------------------------------------------------------
+
+#define HOME_CHR   ((u8 *)0x06000000)     // charblock 0: blank, ticks, Home's rows, the title
+#define LIST_CHR   ((u8 *)0x06008000)     // charblock 2: blank, ticks, the list's rows
+#define HOME_MAP   ((u16 *)0x06004000)    // screenblock 8
+#define TITLE_MAP  ((u16 *)0x06005000)    // 10: the right half of BG2's 64 x 32 map (9 is the left)
+#define LIST_MAP   ((u16 *)0x0600F000)    // 30
+#define OBJ_CHR    ((u32 *)0x06010000)
+#define OAM        ((u16 *)0x07000000)
+#define T_MINOR    1
+#define T_MAJOR    2
+#define T_FAV      3
+#define SLOT_T0    8
+#define HOME_SLOTS 8
+#define TITLE_T0   (SLOT_T0 + HOME_SLOTS * TL_TILES)
+_Static_assert((TITLE_T0 + TL_TILES) * 32 <= 0x4000, "Home's tiles reach its map");
+#define LIST_SLOTS 10
+_Static_assert(0x8000 + (SLOT_T0 + LIST_SLOTS * TL_TILES) * 32 <= 0xF000, "the list's tiles reach its map");
+
+// palette banks
+enum { P_HOME = 0, P_LIST = 3, P_TITLE = 6, P_TICK_LIST = 14, P_TICK_HOME = 15 };
+#define GREY   C(139, 139, 139)
+#define WHITE  C(255, 255, 255)
+#define VIOLET C(124, 124, 255)
+#define TICK1  C(60, 60, 60)
+#define TICK2  C(106, 106, 106)
+
+#define R16(a) (*(vu16 *)(0x04000000 + (a)))
+
+// ---- the two screens ---------------------------------------------------------------
+
+enum { HOME, LIST };
+#define NONE (-0x7FFF)
+
+typedef struct {
+	u16 *map;
+	u8 *chr;
+	int col0, tick_col, flip, slots;
+	int count, sel;
+	s32 pos, vel;                  // 1/256 of a row
+	s16 item[16];                  // the item a slot's tiles hold, NONE if none
+	s16 shown[16];                 // the item whose map entries point at them, NONE if none
+	u8 dirty[16];                  // its item changed in place: draw again (in VBlank if shown)
+	u8 bank[16];                   // palette bank its entries have
+	u8 minor[16], major[16];       // its ticks
+	u8 blank;                      // clear every slot at the next VBlank
+	int shown_f;                   // the row the scroll showed at the last VBlank
+} Scr;
+static Scr S[2];
+
+// ---- Home ----------------------------------------------------------------------------
+
+enum { H_CONTINUE, H_RECENT, H_FAV, H_ALL, H_SET };
+static const char *const HOME_NAME[] = { "Continue", "Recently played", "Favourites", "All games", "Settings" };
+static int home[5], home_n;
+static int recent_n;
+
+// ---- the list --------------------------------------------------------------------------
+
+enum { L_NONE, L_RECENT, L_FAV, L_ALL, L_SET };
+static int l_kind;                 // what the list holds
+static int l_loading;              // still reading it: no rows yet
+static int l_saved;                // Settings saved: "Saved" for a moment, then Home
+static int sel_mem[5];             // where each list was left
+
+// All games: the folder open, its folders first, then its games
 static TCHAR br_path[MAX_path_len] = "/";
-static int has_recent, has_self, loaded;
-static int dir_sel, game_sel, row;             // row 0: folders, 1: games
-static s32 dir_pos, game_pos, dir_vel, game_vel;   // where each scale is, and how fast it moves
-static int dot_low = DOT_BELOW;                // the lower square: further down under two lines
-static int dot = 0;                            // 0 above (folders) .. 16 below (games)
-static int g_for = -1, g_count, g_has_dirs, g_wait;
-static int reading, r_count;                   // a folder open in dir, being read for g_for; how many so far
-static u16 last_game[MAX_folder + 2];
-#ifdef EZ_PERF
-static u32 shown_f = ~0u, shown_l = ~0u;       // what perf_note last drew
+static int nf, ng, reading, r_nf, r_ng, loaded;
+static char select_after[100];     // going up: the folder to land on
+static u16 order_g[MAX_files];
+static u8 order_f[MAX_folder];
+// list items in name order: the buffers keep the order they were read in
+#define FOLDER(i) ((char *)pFolder[order_f[i]].filename)
+#define GAME(i)   ((char *)pFilename_buffer[order_g[(i) - nf]].filename)
+static int need_open;              // a folder to open, in a frame's spare time
+
+// ---- favourites -----------------------------------------------------------------------
+// Full paths, one a line, in /Favourites.txt on the card; in memory past the
+// part of the kernel's file buffer that the menus' screen buffer uses.
+#define FAV_MAX  100
+#define FAV_LEN  256
+#define FAV_FILE "/Favourites.txt"
+#define FAV_WAIT (12 * 60)         // the browser writes them only after running this long
+extern u8 pReadCache[];
+#define fav ((char (*)[FAV_LEN])(pReadCache + 0x13000))
+_Static_assert(0x13000 >= UI_W * UI_H * 2 && 0x13000 + FAV_MAX * FAV_LEN <= 0x20000, "favourites fit the buffer");
+static int fav_n, fav_dirty, fav_check;     // fav_check: the next one to look for on the card
+static u8 fav_gone[FAV_MAX];
+static u8 fav_list[FAV_MAX];                // the Favourites list: which favourites, in order
+static int fav_shown;
+static volatile u32 boot_vbl;               // VBlanks the browser has run
+
+// ---- view and timing -------------------------------------------------------------------
+
+static s32 view, view_vel;         // 0 Home .. 240 << 12 the list, in 1/4096 px
+static s32 view_to;
+static int g_all = 16, g_list;     // dark: the whole screen / the list's rows, 0..16
+static int started;
+
+static volatile u32 vbl;
+static volatile u16 k_down, k_up, k_now;
+
+// What the next VBlank puts in the registers, and the table the GBA reads the
+// dimming from each scanline (two, used in turn).
+typedef struct {
+	u16 bg0h, bg0v, bg1h, bg1v, bg2h, win0h, win1h, winin, bldcnt;
+	u16 oam[4][2];
+	int home_f, list_f;
+	s32 home_pos, list_pos;
+	const u16 *fade;
+} Regs;
+static Regs next, now;
+static volatile int next_ok;
+static u16 fade_tab[2][160];
+static int fade_cur;
+
+#if defined(EZ_SIM) || defined(EZ_PERF)
+#define EZ_TIMING
+// read by sim/perf.sh ("peek"): per kind of frame (1 list moving, 2 slide,
+// 3 still, 4 Home moving) count, total and most scanlines of work after the
+// VBlank (a frame is 228); sim_t[0][0] frames missed. sim_load: reading a
+// folder, from start to end, in scanlines.
+volatile u32 sim_vbl, sim_t[8][3], sim_load[3], sim_phase[8];
+static volatile int phase;                     // what the frame is doing, when a VBlank comes in the middle
+static void sim_count(volatile u32 *t, u32 d) { t[0]++; t[1] += d; if (d > t[2]) t[2] = d; }
 #endif
 
-static int top_count(void) { return has_recent + has_self + (int)folder_total; }
-static int top_kind(int i, int *j)
-{
-	if (i < has_recent) return T_RECENT;
-	i -= has_recent;
-	if (i < has_self) return T_SELF;
-	*j = i - has_self;
-	return T_DIR;
-}
+static int lines_since_vbl(void) { return ((*(vu16 *)0x04000006) + 228 - 160) % 228; }
+
+// ---- names ---------------------------------------------------------------------------------
+
 static const char *base_name(const char *path)
 {
 	const char *s = strrchr(path, '/');
 	return s ? s + 1 : path;
 }
 static int at_root(void) { return strcmp(br_path, "/") == 0; }
-
-static const char *top_name(int i, char *buf, int size)
+static void join(char *out, const char *a, const char *b)
 {
-	int j = 0;
-	switch (top_kind(i, &j)) {
-	case T_RECENT: return gl_recently_play;
-	case T_SELF:   return at_root() ? "SD" : base_name(br_path);
-	default:       strncpy(buf, (char *)pFolder[j].filename, size - 1); buf[size - 1] = 0; return buf;
-	}
-}
-static int recent_mode(void) { int j; return g_for >= 0 && top_kind(g_for, &j) == T_RECENT; }
-
-// In Recently played a game's folder stands over its name when it adds to it:
-// "Zelda" over "The Minish Cap". Not a folder that only sorts (a genre, a
-// system, two series together as "Mario & Wario"), nor one the name already
-// mentions ("Spider-Man", "Spider-Man 2").
-static int sorts_only(const char *w, int n)
-{
-	static const char *const words[] = { "action", "platform", "platformer", "platformers", "adventure", "arcade",
-		"fighting", "fighters", "homebrew", "puzzle", "puzzles", "rpg", "rpgs", "racing", "shooter", "shooters",
-		"sport", "sports", "strategy", "tactics", "simulation", "sim", "music", "party", "kids", "games", "game",
-		"roms", "rom", "gba", "gbc", "gb", "nes", "advance", "color", "boy", "favorites", "favourites", "new",
-		"misc", "other", "others", "various", "demos", "demo", "hacks", "translations", "and", 0 };
-	for (int i = 0; words[i]; i++) if ((int)strlen(words[i]) == n && !strncasecmp(words[i], w, n)) return 1;
-	return 0;
-}
-static int in_name(const char *w, int n, const char *name)
-{
-	for (; *name; name++) if (!strncasecmp(name, w, n)) return 1;
-	return 0;
-}
-static int folder_adds(const char *d, int n, const char *name)
-{
-	int adds = 0;
-	if (memchr(d, '&', n)) return 0;
-	for (int i = 0; i < n; ) {
-		int j = i;
-		while (j < n && d[j] != ' ' && d[j] != '-' && d[j] != ',') j++;
-		if (j > i && !sorts_only(d + i, j - i)) {
-			adds = 1;
-			if (j - i > 3 && in_name(d + i, j - i, name)) return 0;
-		}
-		i = j + 1;
-	}
-	return adds && !(n == (int)strlen(name) && !strncasecmp(d, name, n));
+	if (strcmp(a, "/")) { strcpy(out, a); strcat(out, "/"); } else strcpy(out, "/");
+	strcat(out, b);
 }
 
-static const char *game_name(int i, char *buf, int size)
+static int is_game(int i)
 {
-	if (!recent_mode()) {
-		ui_display_name((char *)pFilename_buffer[i].filename, buf, size);
+	if (l_loading || i < 0 || i >= S[LIST].count) return 0;
+	return l_kind == L_RECENT || l_kind == L_FAV || (l_kind == L_ALL && i >= nf);
+}
+static int is_head(int scr, int i) { return scr == LIST && l_kind == L_SET && i >= 0 && i < S[LIST].count && set_head(i); }
+
+// the full path of game i of the list
+static void game_path(int i, char *out)
+{
+	if (l_kind == L_RECENT) strcpy(out, (char *)p_recently_play[i]);
+	else if (l_kind == L_FAV) strcpy(out, fav[fav_list[i]]);
+	else join(out, br_path, GAME(i));
+}
+
+static const char *item_name(int i, char *buf, int size)
+{
+	switch (l_kind) {
+	case L_RECENT: ui_display_name(base_name((char *)p_recently_play[i]), buf, size); return buf;
+	case L_FAV:    ui_display_name(base_name(fav[fav_list[i]]), buf, size); return buf;
+	case L_SET:    return set_name(i);
+	default:
+		if (i < nf) { snprintf(buf, size, "%s/", FOLDER(i)); return buf; }
+		ui_display_name(GAME(i), buf, size);
 		return buf;
 	}
-	const char *p = (char *)p_recently_play[i], *file = base_name(p), *d = file - 1;
-	ui_display_name(file, buf, size);
-	while (d > p && d[-1] != '/') d--;
-	int n = d > p ? file - 1 - d : 0;
-	if (n > 0 && n <= 40 && folder_adds(d, n, buf)) {       // "folder - game": rule.c puts them on two lines
-		memcpy(buf, d, n);
-		memcpy(buf + n, " - ", 3);
-		ui_display_name(file, buf + n + 3, size - n - 3);
+}
+
+static int fav_find(const char *p)
+{
+	for (int k = 0; k < fav_n; k++) if (!fav_gone[k] && !strcmp(fav[k], p)) return k;
+	return -1;
+}
+static int is_fav(int i)
+{
+	char p[MAX_path_len + 104];
+	if (!is_game(i)) return 0;
+	if (l_kind == L_FAV) return 1;
+	game_path(i, p);
+	return fav_find(p) >= 0;
+}
+
+// ---- a row in its tiles ---------------------------------------------------------------------
+
+static const char *empty_text(void)
+{
+	return l_kind == L_RECENT ? "No game played yet" : l_kind == L_FAV ? "No favourites yet" : "No games";
+}
+
+static void draw_item(int scr, int i)
+{
+	tl_clear();
+	if (scr == HOME) {
+		if (i >= 0 && i < home_n) tl_fit(212 - HOME_X, TL_BASE, NAME_W - 8, HOME_NAME[home[i]], 0, 2);
+		return;
 	}
-	return buf;
+	int n = S[LIST].count, x = 28 - LIST_X, right = 232 - LIST_X;
+	if (!n) {
+		if (i == 0 && !l_loading && l_kind != L_NONE) tl_fit(x, TL_BASE, NAME_W, empty_text(), 0, 0);
+		return;
+	}
+	if (i < 0 || i >= n) return;
+	char t[110];
+	if (l_kind == L_SET) {
+		if (set_head(i)) { tl_label(x, TL_BASE, set_name(i), 0, 0); return; }
+		int on;
+		set_value(i, t, &on);
+		int vw = t[0] ? ui_name_w(t) : 0;
+		if (vw) tl_text(UI_NAME, right - vw, TL_BASE, t, on, right);
+		tl_fit(x, TL_BASE, NAME_W - vw - (vw ? 12 : 0), set_name(i), 0, 0);
+		return;
+	}
+	tl_fit(x, TL_BASE, NAME_W, item_name(i, t, sizeof t), 0, 0);
 }
 
-static void join(TCHAR *out, const TCHAR *a, const char *b)
+static void ticks_of(int scr, int i, u8 *minor, u8 *major)
 {
-	if (strcmp(a, "/") == 0) sprintf(out, "/%s", b);
-	else sprintf(out, "%s/%s", a, b);
+	int n = scr == HOME ? home_n : S[LIST].count;
+	*minor = *major = 0;
+	if (i < 0 || i >= n || (scr == LIST && l_loading)) return;
+	*minor = i + 1 < n ? T_MINOR : 0;            // between it and the next one
+	*major = is_head(scr, i) ? 0 : scr == LIST && is_fav(i) ? T_FAV : T_MAJOR;
 }
 
-// The folder a top item stands for.
-static void item_path(int i, TCHAR *out)
+// Draws item i into slot s's tiles (and works out its ticks).
+static void draw_slot(int scr, int s, int i)
 {
-	int j = 0;
-	if (top_kind(i, &j) == T_DIR) join(out, br_path, (char *)pFolder[j].filename);
-	else strcpy(out, br_path);
+	Scr *c = &S[scr];
+#ifdef EZ_TIMING
+	int t0 = lines_since_vbl();
+#endif
+	draw_item(scr, i);
+#ifdef EZ_TIMING
+	{ int d = (lines_since_vbl() - t0 + 228) % 228; if (d > (int)sim_t[6][2]) sim_t[6][2] = d; sim_t[6][0]++; sim_t[6][1] += d; }
+#endif
+	tl_put(c->chr + (SLOT_T0 + s * TL_TILES) * 32);
+	ticks_of(scr, i, &c->minor[s], &c->major[s]);
+	c->item[s] = i;
+	c->dirty[s] = 0;
 }
 
-// the kernel's own folders on the card's top level hold no games
+// Item i's place in the map: tile rows 3i .. 3i + 2 of the 32, each taken
+// round on its own (the map is 256 px tall, and scrolls round): ten items
+// in a row never meet.
+static u16 *map_row(Scr *c, int i, int r) { return c->map + ((3 * i + r) & 31) * 32; }
+
+// the map entries of item i, held by slot s: its tiles in bank b, its ticks; or nothing
+static void map_slot(Scr *c, int s, int i, int on, int b)
+{
+	int tick_bank = (c == &S[HOME] ? P_TICK_HOME : P_TICK_LIST) << 12;
+	for (int r = 0; r < 2; r++) {
+		u16 *row = map_row(c, i, r) + c->col0;
+		int t = SLOT_T0 + s * TL_TILES + r * TL_COLS;
+		for (int k = 0; k < TL_COLS; k++) row[k] = on ? (t + k) | b << 12 : 0;
+	}
+	map_row(c, i, 1)[c->tick_col] = on && c->major[s] ? c->major[s] | c->flip | tick_bank : 0;
+	map_row(c, i, 2)[c->tick_col] = on && c->minor[s] ? c->minor[s] | c->flip | tick_bank : 0;
+	c->bank[s] = b;
+	c->shown[s] = on ? i : NONE;
+}
+
+static int floor_row(s32 pos) { return pos >> 8; }   // arithmetic: rounds down below 0 too
+// the items whose rows are kept: two over the line, seven under (the ten slots)
+static int in_range(int i, int f) { return i >= f - 2 && i <= f + 7; }
+static int slot_for(Scr *c, int i) { int n = c->slots; return ((i % n) + n) % n; }
+
+// ---- palettes --------------------------------------------------------------------------------
+
+static u16 dimmed(u16 c, int dark) { return dark ? ui_mix(c, 0, dark) : c; }
+
+// bank b: ramp 1..7 to colour c, 9..15 to white; dark 0..16
+static void bank(int b, u16 c, int dark)
+{
+	u16 *p = (u16 *)0x05000000 + b * 16;
+	for (int k = 1; k <= 7; k++) {
+		p[k] = dimmed(ui_mix(0, c, (k * 16 + 3) / 7), dark);
+		p[8 + k] = dimmed(ui_mix(0, WHITE, (k * 16 + 3) / 7), dark);
+	}
+}
+
+// The row on the line is white, the next one part white as it comes:
+// even and odd items take turns in the two highlight banks. Undimmed, the
+// colours come from a table; a bank is only written when it changes.
+static u16 ramp_tab[17][16];
+static void make_ramps(void)
+{
+	for (int t = 0; t <= 16; t++) {
+		u16 c = ui_mix(GREY, WHITE, t);
+		for (int k = 1; k <= 7; k++) {
+			ramp_tab[t][k] = ui_mix(0, c, (k * 16 + 3) / 7);
+			ramp_tab[t][8 + k] = ui_mix(0, WHITE, (k * 16 + 3) / 7);
+		}
+	}
+}
+static int bank_key[16], ticks_dark = -1;
+static void bank_t(int b, int t, int dark)
+{
+	int key = t | dark << 8 | 1 << 16;
+	if (bank_key[b] == key) return;
+	bank_key[b] = key;
+	if (dark) { bank(b, ui_mix(GREY, WHITE, t), dark); return; }
+	u32 *p = (u32 *)((u16 *)0x05000000 + b * 16), *q = (u32 *)ramp_tab[t];
+	for (int k = 0; k < 8; k++) p[k] = q[k];
+}
+static void highlight(int scr, s32 pos, int dark)
+{
+	int f = floor_row(pos), fr = pos & 255;
+	int b = scr == HOME ? P_HOME : P_LIST;
+	int te = f & 1 ? fr : 256 - fr, to = f & 1 ? 256 - fr : fr;
+	bank_t(b, 0, dark);
+	bank_t(b + 1, te >> 4, dark);
+	bank_t(b + 2, to >> 4, dark);
+}
+
+static int bank_for(int scr, int i, int f)
+{
+	int b = scr == HOME ? P_HOME : P_LIST;
+	if ((i == f || i == f + 1) && !is_head(scr, i)) return b + 1 + (i & 1);
+	return b;
+}
+
+// ---- the VBlank ------------------------------------------------------------------------------
+
+static void apply(void)
+{
+	R16(0x10) = now.bg0h; R16(0x12) = now.bg0v;
+	R16(0x14) = now.bg1h; R16(0x16) = now.bg1v;
+	R16(0x18) = now.bg2h;
+	R16(0x40) = now.win0h;
+	R16(0x42) = now.win1h;
+	R16(0x48) = now.winin;
+	R16(0x50) = now.bldcnt;
+	for (int k = 0; k < 4; k++) { OAM[k * 4] = now.oam[k][0]; OAM[k * 4 + 1] = now.oam[k][1]; }
+}
+
+static void key_irq(void)
+{
+	vbl++;
+	boot_vbl++;
+#ifdef EZ_TIMING
+	sim_vbl++;
+#endif
+#ifdef EZ_TIMING
+	if (phase) sim_phase[phase]++;
+#endif
+	if (next_ok) { now = next; next_ok = 0; apply(); }
+	// the dimming, from the table, line by line
+	*(vu16 *)0x040000BA = 0;
+	R16(0x54) = now.fade[0];
+	*(vu32 *)0x040000B0 = (u32)(now.fade + 1);
+	*(vu32 *)0x040000B4 = 0x04000054;
+	*(vu32 *)0x040000B8 = 1 | (0xA260u << 16);       // on, at each HBlank, repeated, one halfword, address kept
+	u16 k = ~REG_KEYINPUT & 0x3FF;
+	k_down |= k & ~k_now;
+	k_up |= k_now & ~k;
+	k_now = k;
+}
+
+static void keys_take(u16 *down, u16 *held, u16 *up)
+{
+	REG_IME = 0;
+	u16 k = ~REG_KEYINPUT & 0x3FF;
+	k_down |= k & ~k_now; k_up |= k_now & ~k; k_now = k;
+	*down = k_down; *up = k_up; *held = k_now;
+	k_down = k_up = 0;
+	REG_IME = 1;
+}
+
+// After the registers changed: slots that left the rows the scroll can show
+// go, slots drawn since come, banks follow the line; rows changed in place
+// are drawn again now, while nothing is on screen.
+static void vblank_work(void)
+{
+	for (int scr = 0; scr < 2; scr++) {
+		Scr *c = &S[scr];
+		int f = scr == HOME ? now.home_f : now.list_f;
+		if (c->blank) {
+			static u32 zero;
+			zero = 0;
+			DMA3COPY(&zero, c->map, DMA_SRC_FIXED | DMA32 | (32 * 32 * 2 / 4));
+			for (int s = 0; s < 16; s++) { c->shown[s] = NONE; c->item[s] = NONE; c->dirty[s] = 0; }
+			c->blank = 0;
+		}
+		for (int s = 0; s < c->slots; s++) {            // first take off what goes: two rows that
+			int i = c->item[s], was = c->shown[s];      // meet in the map are never both kept
+			if (was != NONE && (was != i || !in_range(was, f))) map_slot(c, s, was, 0, 0);
+		}
+		for (int s = 0; s < c->slots; s++) {
+			int i = c->item[s], was = c->shown[s];
+			if (i == NONE || !in_range(i, f)) continue;
+			int b = bank_for(scr, i, f);
+			if (was == i && c->dirty[s] && lines_since_vbl() < 56) { draw_slot(scr, s, i); map_slot(c, s, i, 1, b); }
+			else if (was != i || c->bank[s] != b) map_slot(c, s, i, 1, b);
+		}
+		c->shown_f = f;
+	}
+	highlight(HOME, now.home_pos, 0);
+	highlight(LIST, now.list_pos, g_list);
+	bank_t(P_TITLE, 0, 0);
+	if (ticks_dark != g_list) {
+		ticks_dark = g_list;
+		u16 *tp = (u16 *)0x05000000 + P_TICK_LIST * 16;
+		tp[1] = dimmed(TICK1, g_list); tp[2] = dimmed(TICK2, g_list); tp[3] = dimmed(VIOLET, g_list);
+		u16 *op = (u16 *)0x05000200 + 16;          // the list's sprites
+		op[1] = dimmed(WHITE, g_list); op[2] = dimmed(VIOLET, g_list);
+	}
+}
+
+// Draws what scr will show next that isn't drawn yet, nearest the line
+// first, until the frame's time runs out. Never into a slot whose rows are
+// on screen: one changed in place is drawn in the VBlank, and one that still
+// shows another item waits until the VBlank has taken it off.
+static int render(int scr, s32 pos, int until)
+{
+	Scr *c = &S[scr];
+	if (c->blank) return 0;
+	int f = floor_row(pos);
+	for (int k = 0; k < 24; k++) {
+		int i = f + (k & 1 ? -((k + 1) >> 1) : k >> 1);
+		if (!in_range(i, f)) continue;
+		if (scr == HOME && (i < 0 || i >= c->slots)) continue;
+		int s = slot_for(c, i);
+		if (c->item[s] == i && !c->dirty[s]) continue;
+		if (c->shown[s] != NONE && (c->shown[s] == i || in_range(c->shown[s], c->shown_f))) continue;
+		if (lines_since_vbl() > until) return 1;
+		draw_slot(scr, s, i);
+	}
+	return 0;
+}
+
+// Is every row the list shows drawn and shown?
+static int list_ready(void)
+{
+	Scr *c = &S[LIST];
+	if (c->blank || l_loading) return 0;
+	int f = floor_row(c->pos);
+	for (int i = f - 1; i <= f + 6; i++) {
+		int s = slot_for(c, i);
+		if (c->item[s] != i || c->shown[s] != i) return 0;
+	}
+	return 1;
+}
+
+// ---- the dimming table -----------------------------------------------------------------------
+
+static int fade_key = -1;
+static void make_fade(void)
+{
+	if (g_all == fade_key) return;
+	fade_key = g_all;
+	fade_cur ^= 1;
+	u16 *t = fade_tab[fade_cur];
+	for (int y = 0; y < 160; y++) {
+		int e = 0;
+		if (y < FADE_TOP) e = (FADE_TOP - y) * 16 / FADE_TOP;
+		if (y >= FADE_BOT) e = y >= FADE_END ? 16 : (y - FADE_BOT) * 16 / (FADE_END - FADE_BOT);
+		t[y] = e > g_all ? e : g_all;
+	}
+}
+
+// ---- the registers for the next frame --------------------------------------------------------
+
+static u16 obj0(int y, int on) { return on ? (y & 0xFF) : 0x0200; }
+
+static void plan_regs(void)
+{
+	int v = (view + 2048) >> 12, seam = 240 - v;
+	Regs r;
+	r.bg0h = v & 511;
+	r.bg1h = (v - 240) & 511;
+	r.bg2h = v & 511;
+	r.bg0v = (((S[HOME].pos * ROW) >> 8) - SEL_Y) & 511;
+	r.bg1v = (((S[LIST].pos * ROW) >> 8) - SEL_Y) & 511;
+	r.win0h = seam;                                   // window 0: Home, x 0 .. the seam
+	r.win1h = seam << 8 | 240;                        // window 1: the list's title, its top rows
+	r.winin = (seam ? 0x31 : 0x32) | 0x24 << 8;       // in 0 Home and sprites, in 1 the title
+	r.bldcnt = g_all ? 0xFF : 0xD3;                   // dimming: the whole screen, or the rows but not the title
+	int home_on = home_n > 0, list_on = S[LIST].count > 0 && !l_loading && !l_saved;
+	r.oam[0][0] = obj0(SEL_Y + 8, home_on); r.oam[0][1] = (224 - v) & 511;
+	r.oam[1][0] = obj0(SEL_Y + 6, home_on); r.oam[1][1] = (215 - v) & 511;
+	r.oam[2][0] = obj0(SEL_Y + 8, list_on); r.oam[2][1] = (248 - v) & 511;
+	r.oam[3][0] = obj0(SEL_Y + 6, list_on); r.oam[3][1] = (260 - v) & 511;
+	r.home_f = floor_row(S[HOME].pos); r.list_f = floor_row(S[LIST].pos);
+	r.home_pos = S[HOME].pos; r.list_pos = S[LIST].pos;
+	make_fade();
+	r.fade = fade_tab[fade_cur];
+	REG_IME = 0;
+	next = r; next_ok = 1;
+	REG_IME = 1;
+}
+
+// ---- entering and leaving tile mode ------------------------------------------------------------
+
+static void screen_init(Scr *c, u16 *map, u8 *chr, int col0, int tick_col, int flip, int slots)
+{
+	c->map = map; c->chr = chr; c->col0 = col0; c->tick_col = tick_col; c->flip = flip;
+	c->slots = slots;
+	for (int s = 0; s < 16; s++) { c->item[s] = NONE; c->shown[s] = NONE; c->dirty[s] = 0; }
+	c->blank = 0;
+	c->shown_f = floor_row(c->pos);
+}
+
+static void tick_tiles(u8 *chr)
+{
+	u32 *t = (u32 *)chr;
+	t[8 * T_MINOR + 4] = 0x00000011;      // 2 px, colour 1, half way to the next row
+	t[8 * T_MAJOR] = 0x00002222;          // 4 px, colour 2
+	t[8 * T_FAV] = 0x00003333;            // 4 px, violet
+}
+
+static void draw_title(void);
+
+static void enter(void)
+{
+	ui_fade_out();                                 // whatever was on screen goes dark first
+	VBlankIntrWait();
+	R16(0x50) = 0xFF;                              // everything dims ...
+	R16(0x54) = 16;                                // ... to black
+	R16(0x00) = 0x0040;                            // mode 0, nothing on yet
+	static u32 zero;
+	zero = 0;
+	DMA3COPY(&zero, (void *)0x06000000, DMA_SRC_FIXED | DMA32 | (0x18000 / 4));
+	tick_tiles(HOME_CHR); tick_tiles(LIST_CHR);
+	OBJ_CHR[8 * 1] = 0x11111111;                   // the line: 8 px
+	for (int y = 0; y < 5; y++) OBJ_CHR[8 * 2 + y] = 0x00022222;   // the square: 5 x 5
+	for (int k = 0; k < 128; k++) { OAM[k * 4] = 0x0200; OAM[k * 4 + 1] = 0; OAM[k * 4 + 2] = 0; }
+	OAM[2] = 1; OAM[6] = 2; OAM[10] = 1 | 1 << 12; OAM[14] = 2 | 1 << 12;
+	u16 *op = (u16 *)0x05000200;
+	op[1] = WHITE; op[2] = VIOLET;
+	u16 *tp = (u16 *)0x05000000 + P_TICK_HOME * 16;
+	tp[1] = TICK1; tp[2] = TICK2; tp[3] = VIOLET;
+	*(u16 *)0x05000000 = 0;                        // the backdrop: black
+	make_ramps();
+	memset(bank_key, 0, sizeof bank_key);
+	ticks_dark = -1;
+	R16(0x08) = 1 | 0 << 2 | 8 << 8;               // BG0 Home
+	R16(0x0A) = 1 | 2 << 2 | 30 << 8;              // BG1 the list
+	R16(0x0C) = 0 | 0 << 2 | 9 << 8 | 1 << 14;     // BG2 the title, 512 x 256
+	R16(0x1A) = 0;
+	R16(0x44) = 160;                               // window 0: all of Home's height
+	R16(0x46) = TOP_Y;                             // window 1: the rows of the list's title
+	R16(0x4A) = 0x32;                              // outside: the list and sprites
+	screen_init(&S[HOME], HOME_MAP, HOME_CHR, HOME_X / 8, 28, 0x400, HOME_SLOTS);
+	screen_init(&S[LIST], LIST_MAP, LIST_CHR, LIST_X / 8, 1, 0, LIST_SLOTS);
+	draw_title();
+	g_all = 16; fade_key = -1;
+	plan_regs();
+	now = next; next_ok = 0;
+	apply();
+	R16(0x00) = 0x0040 | 0x0700 | 0x1000 | 0x6000; // BG0..2, sprites, windows 0 and 1
+	k_now = ~REG_KEYINPUT & 0x3FF;                 // what is held coming in counts as pressed
+	k_down = k_up = 0;
+	irqSet(IRQ_VBLANK, key_irq);
+}
+
+static void flush_favs(void);
+
+// Fades out and leaves tile mode for the kernel's own screens (mode 3),
+// dark, as ui_fade_out() leaves them.
+static void leave(void)
+{
+	while (g_all < 16) {
+		g_all = g_all + 3 > 16 ? 16 : g_all + 3;
+		plan_regs();
+		VBlankIntrWait();
+		vblank_work();
+	}
+	VBlankIntrWait();
+	VBlankIntrWait();
+	irqSet(IRQ_VBLANK, 0);
+	*(vu16 *)0x040000BA = 0;                       // the dimming table off
+	R16(0x50) = 0xFF; R16(0x54) = 16;
+	R16(0x00) = MODE_3 | BG2_ENABLE;
+	static u32 zero;
+	zero = 0;
+	DMA3COPY(&zero, (void *)0x06000000, DMA_SRC_FIXED | DMA32 | (UI_W * UI_H * 2 / 4));
+	ui_dark();
+	if (reading) { f_closedir(&dir); reading = 0; loaded = 0; }
+	flush_favs();
+}
+
+// ---- reading -------------------------------------------------------------------------------------
+// A folder is read a piece at a time, in a frame's spare time: folders and
+// games are kept in name order as they come (order_f[] and order_g[] hold
+// their indices, each put in its place by a binary search), and the buffers
+// themselves are put in that order at the end. Moving on drops a read.
+
 static int hidden(const char *name)
 {
-	return at_root() && (!strcasecmp(name, "SAVER") || !strcasecmp(name, "IMGS"));
+	return at_root() && (!strcasecmp(name, "SAVER") || !strcasecmp(name, "IMGS") || !strcasecmp(name, "RTS"));
 }
+static int is_dir(FILINFO *fi) { return fi->fattrib & AM_DIR; }
 
-static int is_dir(FILINFO *fi) { return fi->fattrib == AM_DIR || fi->fattrib == 0x30; }
+static IWRAM_CODE ARM_CODE __attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
+void open_g(int lo, int n) { for (int k = n; k > lo; k--) order_g[k] = order_g[k - 1]; }
+static IWRAM_CODE ARM_CODE __attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
+void open_f(int lo, int n) { for (int k = n; k > lo; k--) order_f[k] = order_f[k - 1]; }
 
-// Reads the current folder: its subfolders, and whether it holds games.
-static void read_level(void)
+#ifdef EZ_TIMING
+static u32 read_t0;
+#endif
+
+static void read_start(void)
 {
-	rule_forget(0); rule_forget(1);
-	if (reading) { f_closedir(&dir); reading = 0; }
-	folder_total = 0;
-	has_self = 0;
-	if (f_opendir(&dir, br_path) == FR_OK) {
-		while (f_readdir(&dir, &fileinfo) == FR_OK && fileinfo.fname[0]) {
-			if (fileinfo.fname[0] == '.') continue;
-			if (is_dir(&fileinfo)) {
-				if (folder_total >= MAX_folder || hidden(fileinfo.fname)) continue;
-				memcpy(pFolder[folder_total].filename, fileinfo.fname, 100);
-				pFolder[folder_total++].filename[99] = 0;
-			} else if (Check_file_type(fileinfo.fname) != 0xff) has_self = 1;
-		}
-		f_closedir(&dir);
-	}
-	Sort_folder(folder_total);
-	has_recent = at_root();
-	g_for = -1;
-	memset(last_game, 0, sizeof last_game);
-	loaded = 1;
+	if (reading) f_closedir(&dir);
+	reading = 0; r_nf = r_ng = 0;
+	loaded = 0;
+#ifdef EZ_TIMING
+	read_t0 = sim_vbl * 228 + lines_since_vbl();
+#endif
+#ifdef EZ_TIMING
+	int t0 = lines_since_vbl();
+#endif
+	if (f_opendir(&dir, br_path) == FR_OK) reading = 1;
+#ifdef EZ_TIMING
+	{ int d = (lines_since_vbl() - t0 + 228) % 228; if (d > (int)sim_t[5][1]) sim_t[5][1] = d; }
+#endif
 }
 
-// Reads the games of top item i into pFilename_buffer (or the recent list),
-// a piece at a time: read_start opens the folder, read_step reads entries
-// until the frame's time is up, keeping them in name order as they come
-// (order[] holds their indices, each one put in its place by a binary
-// search), and puts the buffer itself in that order at the end. A big folder
-// on a cart takes the better part of a second to read; this way the menu
-// keeps answering meanwhile, and moving on drops the read.
-static u16 order[MAX_files];
-extern FM_FILE_FS pFilename_temp;
-
-static void read_start(int i)
-{
-	int j;
-	TCHAR p[MAX_path_len];
-	if (reading) { f_closedir(&dir); reading = 0; }
-	g_count = r_count = 0;
-	rule_forget(1);
-	g_has_dirs = 0;
-	g_for = i;
-	if (top_kind(i, &j) == T_RECENT) {
-		g_count = get_count();
-	} else {
-		item_path(i, p);
-		if (f_opendir(&dir, p) == FR_OK) { reading = 1; return; }
-	}
-	game_sel = last_game[i] < g_count ? last_game[i] : 0;
-	game_pos = game_sel << 8; game_vel = 0;
-}
-
-// Takes order[] into the buffer itself: position k gets entry order[k].
 static void read_finish(void)
 {
-	f_closedir(&dir);
+	if (reading) f_closedir(&dir);
 	reading = 0;
-	g_count = r_count;
-	rule_forget(1);
-	for (int i = 0; i < g_count; i++) {
-		if (order[i] == i) continue;
-		memcpy(&pFilename_temp, &pFilename_buffer[i], sizeof(FM_FILE_FS));
-		int j = i;
-		while (1) {
-			int k = order[j];
-			order[j] = j;
-			if (k == i) { memcpy(&pFilename_buffer[j], &pFilename_temp, sizeof(FM_FILE_FS)); break; }
-			memcpy(&pFilename_buffer[j], &pFilename_buffer[k], sizeof(FM_FILE_FS));
-			j = k;
-		}
-	}
-	game_sel = last_game[g_for] < g_count ? last_game[g_for] : 0;
-	game_pos = game_sel << 8; game_vel = 0;
+	nf = r_nf; ng = r_ng;
+	loaded = 1;
+#ifdef EZ_TIMING
+	sim_count(sim_load, sim_vbl * 228 + lines_since_vbl() - read_t0);
+#endif
 }
 
-// order[lo..n) one place on, to make room at lo: from fast IWRAM, as ARM
-// (memmove from the cart copies these a byte at a time)
-static IWRAM_CODE ARM_CODE __attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
-void order_open(int lo, int n)
-{
-	for (int k = n; k > lo; k--) order[k] = order[k - 1];
-}
-
-// A frame starts once the LCD has passed the scales, not at VBlank: what is
-// drawn then has 40 lines more before the LCD comes by again.
-#define FRAME_LINE (BAND_Y + BAND_H)
-static int since_start(void) { return ((*(vu16 *)0x04000006) + 228 - FRAME_LINE) % 228; }
-
-// Reads on while the frame has time left (until scanline `until` counted
-// from the frame's start; 0: to the end). Returns 1 once the folder is read.
+// Reads on until line `until` of the frame. Returns 1 once the folder is read.
 static int read_step(int until)
 {
 	if (!reading) return 1;
-	do {
+	while (lines_since_vbl() < until) {
+#ifdef EZ_TIMING
+		int t0 = lines_since_vbl();
+#endif
 		if (f_readdir(&dir, &fileinfo) != FR_OK || !fileinfo.fname[0]) { read_finish(); return 1; }
+#ifdef EZ_TIMING
+		{ int d = lines_since_vbl() - t0; if (d > (int)sim_t[5][2]) sim_t[5][2] = d; sim_t[5][0]++; }
+#endif
 		if (fileinfo.fname[0] == '.') continue;
-		if (is_dir(&fileinfo)) { g_has_dirs = 1; continue; }
-		if (Check_file_type(fileinfo.fname) == 0xff || r_count >= MAX_files) continue;
-		int n = r_count++;
+		if (is_dir(&fileinfo)) {
+			if (r_nf >= MAX_folder || hidden(fileinfo.fname)) continue;
+			int n = r_nf++;
+			memcpy(pFolder[n].filename, fileinfo.fname, 100);
+			pFolder[n].filename[99] = 0;
+			int lo = 0, hi = n;
+			while (lo < hi) {
+				int mid = (lo + hi) >> 1;
+				if (strcasecmp((char *)pFolder[order_f[mid]].filename, (char *)pFolder[n].filename) <= 0) lo = mid + 1; else hi = mid;
+			}
+			open_f(lo, n);
+			order_f[lo] = n;
+			continue;
+		}
+		if (Check_file_type(fileinfo.fname) == 0xff || r_ng >= MAX_files) continue;
+		int n = r_ng++;
 		memcpy(pFilename_buffer[n].filename, fileinfo.fname, 100);
 		pFilename_buffer[n].filename[99] = 0;
 		pFilename_buffer[n].filesize = fileinfo.fsize;
-		// its place among those read so far: after any equal name, as a stable sort
 		int lo = 0, hi = n;
-		const char *t = (const char *)pFilename_buffer[n].filename;
 		while (lo < hi) {
 			int mid = (lo + hi) >> 1;
-			if (strcmp((const char *)pFilename_buffer[order[mid]].filename, t) <= 0) lo = mid + 1; else hi = mid;
+			if (strcasecmp((char *)pFilename_buffer[order_g[mid]].filename, (char *)pFilename_buffer[n].filename) <= 0) lo = mid + 1; else hi = mid;
 		}
-		order_open(lo, n);
-		order[lo] = n;
-	} while (!until || since_start() < until);
+		open_g(lo, n);
+		order_g[lo] = n;
+	}
 	return 0;
 }
 
-static void read_games(int i)
+// ---- favourites on the card -------------------------------------------------------------------------
+
+static void load_favs(void)
 {
-	read_start(i);
-	read_step(0);
-}
-
-void browse_reload(void) { loaded = 0; }
-
-// The first time the browser shows (switching on, or coming back from a game
-// with Quit to menu, which restarts the kernel): Recently played, on the game
-// played last, so A carries on with it. Nothing played yet: the first folder.
-static int started;
-static void resume_last(void)
-{
-	started = 1;
-	if (!get_count()) return;
-	strcpy(br_path, "/");
-	read_level();
-	dir_sel = 0; dir_pos = 0; dir_vel = 0;
-	read_games(0);
-	if (g_count) { row = 1; dot = 16; game_sel = 0; }   // on the games, the square below
-}
-
-// ---- drawing ---------------------------------------------------------------------
-
-// The folder you're in, at the top left, short of the square in the middle.
-// Its lower rows are in the band, so the band draws it too.
-static char path_label[40];
-static void label_path(void) { if (path_label[0]) ui_label(UI_M, PATH_BASE, path_label, UI_MUTE, 0); }
-
-static void draw_top(void)
-{
-	path_label[0] = 0;
-	if (!at_root()) {
-		const char *d = base_name(br_path);
-		int n = strlen(d);
-		if (n > 36) n = 36;
-		memcpy(path_label, d, n); path_label[n] = 0;
-		while (n && ui_label_w(path_label) > UI_CX - 16 - UI_M) {
-			n -= (u8)path_label[n - 1] >= 0x80 ? 2 : 1;        // a Chinese character is two bytes
-			strcpy(path_label + (n > 0 ? n : 0), "...");
-		}
+	fav_n = 0;
+	if (f_open(&gfile, FAV_FILE, FA_READ) != FR_OK) return;
+	char line[FAV_LEN];
+	while (fav_n < FAV_MAX && f_gets(line, sizeof line, &gfile)) {
+		int n = strlen(line);
+		while (n && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' ')) line[--n] = 0;
+		if (line[0] != '/') continue;
+		strcpy(fav[fav_n], line);
+		fav_gone[fav_n++] = 0;
 	}
-	ui_bg(0, 0, UI_W, BAND_Y);
-	label_path();
-	ui_present(0, 0, UI_W, BAND_Y);
+	f_close(&gfile);
 }
 
-// ---- resume ----------------------------------------------------------------------
-// SELECT starts the game on the line and loads its save state, when it has
-// one: a file in /RTS that the in-game menu has marked at its end (the kernel
-// makes the file, empty, the first time a game starts with Save state on).
+// Writes the favourites, without those found gone or taken out: only once
+// the browser has run FAV_WAIT (a save state saved just before Quit to menu
+// could still be copying), or when it leaves to start a game.
+static void write_favs(void)
+{
+	int k = 0;
+	for (int j = 0; j < fav_n; j++) if (!fav_gone[j]) { if (k != j) strcpy(fav[k], fav[j]); k++; }
+	fav_n = k;
+	memset(fav_gone, 0, sizeof fav_gone);
+	if (l_kind == L_FAV && !l_loading) { fav_check = fav_n; fav_shown = 0; for (int j = 0; j < fav_n; j++) fav_list[fav_shown++] = j; }
+	fav_dirty = 0;
+	if (f_open(&gfile, FAV_FILE, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return;
+	UINT w;
+	for (int j = 0; j < fav_n; j++) { f_write(&gfile, fav[j], strlen(fav[j]), &w); f_write(&gfile, "\n", 1, &w); }
+	f_close(&gfile);
+}
+static void flush_favs(void) { if (fav_dirty) write_favs(); }
 
-static int can_resume;                         // the game on the line has a state
-static int resume_for = -1;                    // the item looked up: g_for and game_sel, -1 none
+// ---- the list's content ----------------------------------------------------------------------------
 
-static int has_state(void)
+// The title, small and grey over the list's names; at x 264 of BG2's 512 px
+// wide map, tile rows 1 and 2.
+static void draw_title(void)
+{
+	char t[100];
+	const char *s = "";
+	switch (l_kind) {
+	case L_RECENT: s = "Recently played"; break;
+	case L_FAV:    s = "Favourites"; break;
+	case L_SET:    s = l_saved ? "Saved" : "Settings"; break;
+	case L_ALL:    s = at_root() ? "All games" : base_name(br_path); break;
+	}
+	strncpy(t, s, 99); t[99] = 0;
+	tl_clear();
+	if (t[0]) tl_label(28 - LIST_X, 16 - 8, t, 0, 0);     // baseline 16
+	tl_put(HOME_CHR + TITLE_T0 * 32);
+	u16 *m = TITLE_MAP;
+	for (int r = 0; r < 2; r++)
+		for (int k = 0; k < TL_COLS; k++) m[(r + 1) * 32 + 1 + k] = (TITLE_T0 + r * TL_COLS + k) | P_TITLE << 12;
+}
+
+static int first_row(void)
+{
+	if (l_kind != L_SET) return 0;
+	for (int i = 0; i < S[LIST].count; i++) if (!set_head(i)) return i;
+	return 0;
+}
+
+static void list_set_sel(int sel)
+{
+	Scr *c = &S[LIST];
+	if (sel >= c->count) sel = c->count - 1;
+	if (sel < 0) sel = 0;
+	if (l_kind == L_SET && c->count && set_head(sel)) sel = first_row();
+	c->sel = sel; c->pos = sel << 8; c->vel = 0;
+}
+
+static void build_favs(void)
+{
+	fav_shown = 0;
+	for (int k = 0; k < fav_n; k++) if (!fav_gone[k]) fav_list[fav_shown++] = k;
+}
+
+// Puts kind into the list. Its rows go at the next VBlank and come back as
+// they are drawn; the list stays dark until all of them are.
+static void list_open(int kind, int sel)
+{
+	Scr *c = &S[LIST];
+	if (reading && kind != L_ALL) { f_closedir(&dir); reading = 0; loaded = 0; }
+	need_open = 0;
+	l_kind = kind; l_loading = 0; l_saved = 0;
+	c->blank = 1;
+	g_list = 16;
+	switch (kind) {
+	case L_RECENT: c->count = recent_n; break;
+	case L_SET:    set_open(); c->count = set_count(); break;
+	case L_FAV:    c->count = 0; l_loading = 1; fav_check = 0; break;
+	case L_ALL:
+		if (loaded && !reading) { c->count = nf + ng; break; }
+		c->count = 0; l_loading = 1;
+		if (reading) f_closedir(&dir);
+		reading = 0; loaded = 0; need_open = 1;
+		break;
+	}
+	list_set_sel(sel);
+	draw_title();
+}
+
+// a frame's spare time on what the list is still waiting for
+static void list_work(int until)
+{
+	Scr *c = &S[LIST];
+	if (!l_loading) return;
+	if (l_kind == L_ALL) {
+		if (need_open) {
+			if (lines_since_vbl() > 100) return;              // opening one takes up to ~110 lines
+			need_open = 0;
+			read_start();
+			return;
+		}
+		if (!read_step(until)) return;
+		c->count = nf + ng;
+		int sel = 0;
+		if (select_after[0]) {
+			for (int i = 0; i < nf; i++) if (!strcmp(FOLDER(i), select_after)) { sel = i; break; }
+			select_after[0] = 0;
+		}
+		l_loading = 0;
+		c->blank = 1;
+		list_set_sel(sel);
+		return;
+	}
+	if (l_kind == L_FAV) {
+		while (fav_check < fav_n && lines_since_vbl() < until) {
+			FILINFO fi;
+			if (!fav_gone[fav_check]) fav_gone[fav_check] = f_stat(fav[fav_check], &fi) != FR_OK;
+			fav_check++;
+		}
+		if (fav_check < fav_n) return;
+		build_favs();
+		c->count = fav_shown;
+		l_loading = 0;
+		c->blank = 1;
+		list_set_sel(sel_mem[L_FAV]);
+	}
+}
+
+// the list changed under the rows on screen (a favourite taken out)
+static void list_refresh(void)
+{
+	Scr *c = &S[LIST];
+	if (l_kind == L_FAV) { build_favs(); c->count = fav_shown; }
+	c->blank = 1;
+	list_set_sel(c->sel);
+}
+
+// ---- resume ---------------------------------------------------------------------------------------
+// A game has a save state when its file in /RTS is marked at its end by the
+// in-game menu (the kernel makes the file, empty, the first time a game
+// starts with Save state on).
+
+static int has_state(const char *path)
 {
 	static const char mark[16] = { 'E','Z','-','O','m','e','g','a','R','T','C','F','I','L','E','.' };
-	const char *f = recent_mode() ? base_name((char *)p_recently_play[game_sel]) : (char *)pFilename_buffer[game_sel].filename;
+	const char *f = base_name(path);
 	char p[110], got[16];
 	int n = strlen(f);
 	UINT ret = 0;
@@ -356,373 +904,143 @@ static int has_state(void)
 	return ret == 16 && !memcmp(got, mark, 16);
 }
 
-static void draw_hints(void)
+// ---- moving -----------------------------------------------------------------------------------------
+
+// The screen slide: a softer spring than the lists', about 1/3 s, with no
+// overshoot you can see (vel += (15 d - 112 vel) / 256). In 1/4096 px, so
+// the last steps don't round to nothing.
+static int slide_spring(s32 *pos, s32 *vel, s32 to)
 {
-	ui_bg(0, HINT_Y, UI_W, UI_H - HINT_Y);
-	int x = UI_M + ui_label(UI_M, HINT_BASE, "Start", UI_INK, 0) + 6;
-	ui_label(x, HINT_BASE, "Settings", UI_MUTE, 0);
-	if (can_resume) {
-		x = UI_W - UI_M - ui_label(UI_W - UI_M, HINT_BASE, "Resume", UI_MUTE, 2) - 6;
-		ui_label(x, HINT_BASE, "Select", UI_INK, 2);
-	}
-	ui_present(0, HINT_Y, UI_W, UI_H - HINT_Y);
+	s32 d = to - *pos;
+	if (!d && !*vel) return 0;
+	if (d > -1024 && d < 1024 && *vel > -256 && *vel < 256) { *pos = to; *vel = 0; return 1; }
+	*vel += (15 * d - 112 * *vel) >> 8;
+	*pos += *vel;
+	return 1;
 }
 
-// ---- start screen ------------------------------------------------------------------
-// Switching on with a save state for the game played last: its name, and A to
-// carry on from that state or B for the browser (on that game). Not after Quit
-// to menu, which comes back here too (gl_power_on).
-static int start_screen(void)
+static int letter(int i)
 {
-	if (!gl_power_on || row != 1 || !recent_mode() || !has_state()) return 0;
-	char t[100];
-	ui_clock_on = 0;
-	ui_bg(0, 0, UI_W, UI_H);
-	ui_label(UI_CX, 56, "Last played", UI_MUTE, 1);
-	ui_display_name(base_name((char *)p_recently_play[0]), t, sizeof t);
-	ui_name_fit(UI_CX, 80, 200, t, UI_INK, 1);
-	int x = UI_M + ui_label(UI_M, HINT_BASE, "A", UI_INK, 0) + 6;
-	ui_label(x, HINT_BASE, "Continue", UI_MUTE, 0);
-	x = UI_W - UI_M - ui_label(UI_W - UI_M, HINT_BASE, "Home", UI_MUTE, 2) - 6;
-	ui_label(x, HINT_BASE, "B", UI_INK, 2);
-	ui_present_all();
-	ui_fade_in();
-	u16 was = ~REG_KEYINPUT & 0x3FF;           // a key held since switching on doesn't count
-	while (1) {
-		VBlankIntrWait();
-		u16 now = ~REG_KEYINPUT & 0x3FF, down = now & ~was;
-		was = now;
-		if (down & KEY_A) return 1;
-		if (down & KEY_B) { ui_fade_out(); return 0; }
-	}
-}
-
-// Looks the game up once it rests on the line; the hint goes as soon as it moves.
-static void update_resume(int resting)
-{
-	int now = resting && row == 1 && g_count && g_for == dir_sel && !reading ? g_for << 16 | game_sel : -1;
-	if (now == resume_for) return;
-	int had = can_resume;
-	resume_for = now;
-	can_resume = now >= 0 && has_state();
-	if (can_resume != had) draw_hints();
-}
-
-// After another screen: clear what the band doesn't cover, then the top line.
-static void draw_all(void)
-{
-	rule_forget(0); rule_forget(1);
-	can_resume = 0; resume_for = -1;
-	ui_bg(0, 0, UI_W, UI_H);
-	ui_present_all();
-#ifdef EZ_PERF
-	shown_f = shown_l = ~0u;
-#endif
-	draw_top();
-	draw_hints();
-}
-
-#ifdef EZ_SIM
-// strips that reached the screen after the LCD got to them (a tear), for sim/perf.sh;
-// not when both halves are drawn at once, which no longer slides anything
-static int late_on;
-volatile u32 sim_late[3];                      // strips, late ones, most lines late
-static void beam_late(int y)
-{
-	if (!late_on) return;
-	int t = since_start() - (228 - FRAME_LINE + y);
-	sim_late[0]++;
-	if (t > 0) { sim_late[1]++; if (t > (int)sim_late[2]) sim_late[2] = t; }
-}
-#endif
-
-static void draw_strips(int y0, int y1)
-{
-	for (int y = y0; y < y1; y += UI_STRIP_H) {
-		ui_strip_begin(y, y1 - y);
-		rule_draw(FADE_Y, FADE_Y + FADE_H);
-		if (g_for == dir_sel && !reading && !g_count && ui_y0 < GAME_BASE + 4 && ui_y1 > GAME_BASE - 12)
-			ui_label(UI_CX, GAME_BASE, recent_mode() ? gl_no_game_played : "No games", UI_MUTE, 1);
-		if (ui_y0 < PATH_BASE + 3) label_path();
-		rule_line(LINE_Y, LINE_H);
-		rule_dot(DOT_ABOVE, 16 - dot);
-		rule_dot(dot_low, dot);
-		ui_strip_end();
-#ifdef EZ_SIM
-		beam_late(y);
-#endif
-	}
-}
-
-static int dot_moves;                          // the lower square is on its way: draw on
-
-// part: 1 redraws the folder half, 2 the games half, 4 only the strips with
-// the blue squares (while one fades into the other)
-static void draw_band(int part)
-{
-	RuleScale top = { top_count(), dir_sel, dir_pos, top_name };
-	RuleScale low = { g_count, game_sel, game_pos, game_name };
-	int games = g_for == dir_sel && g_count;
-	if (part & 1) rule_layout(0, &top, DIR_BASE, DIR_TICKS, 1);
-	if (part & 2) {
-		rule_split = recent_mode();
-		rule_layout(1, games ? &low : 0, GAME_BASE, GAME_TICKS, 0);
-		int to = DOT_BELOW + (rule_two_lines(1) ? 16 : 0);
-		dot_low += dot_low < to ? 2 : dot_low > to ? -2 : 0;
-		dot_moves = dot_low != to;
-	}
-#ifdef EZ_SIM
-	late_on = (part & 3) != 3;
-#endif
-	if (part & 3) {
-		int y0 = part & 1 ? BAND_Y : BAND_MID, y1 = part & 2 ? BAND_Y + BAND_H : BAND_MID;
-		draw_strips(y0, y1);
-	}
-	if ((part & 5) == 4) draw_strips(DOT_ABOVE & ~7, (DOT_ABOVE & ~7) + UI_STRIP_H);
-	if ((part & 6) == 4) draw_strips((dot_low - 2) & ~7, ((dot_low + 2) & ~7) + UI_STRIP_H);
-}
-
-// ---- input -------------------------------------------------------------------------
-
-static int first_letter(const char *s)
-{
+	const char *s = l_kind == L_RECENT ? base_name((char *)p_recently_play[i]) :
+	                l_kind == L_FAV ? base_name(fav[fav_list[i]]) :
+	                l_kind == L_ALL ? (i < nf ? FOLDER(i) : GAME(i)) : "";
 	int c = (u8)s[0];
 	return c >= 'a' && c <= 'z' ? c - 32 : c;
 }
-
-// The index after (dir 1) or before (dir -1) sel where the first letter changes.
-static int letter_jump(RuleScale *s, int dir)
+static int letter_jump(int dir)
 {
-	char a[100], b[100];
-	int n = s->count, t = s->sel;
-	if (n <= 0) return 0;
-	int cur = first_letter(s->name(t, a, sizeof a));
+	Scr *c = &S[LIST];
+	int n = c->count, t = c->sel;
+	if (n <= 0) return t;
+	int cur = letter(t);
 	if (dir > 0) {
-		while (t < n - 1 && first_letter(s->name(t, b, sizeof b)) == cur) t++;
+		while (t < n - 1 && letter(t) == cur) t++;
 	} else {
 		if (t > 0) t--;
-		int c = first_letter(s->name(t, a, sizeof a));
-		while (t > 0 && first_letter(s->name(t - 1, b, sizeof b)) == c) t--;
+		int l = letter(t);
+		while (t > 0 && letter(t - 1) == l) t--;
 	}
 	return t;
 }
 
-static void pick_dir(int s)
+static int step_sel(Scr *c, int scr, int d)
 {
-	int n = top_count();
-	if (s < 0) s = 0;
-	if (s > n - 1) s = n - 1;
-	if (s == dir_sel) return;
-	if (g_for == dir_sel && !reading && g_for >= 0 && g_for < MAX_folder + 2) last_game[g_for] = game_sel;
-	dir_sel = s;
-	g_wait = 6;              // read its games once the scale has stopped
+	int s = c->sel + d;
+	while (s >= 0 && s < c->count && is_head(scr, s)) s += d;
+	if (s < 0 || s >= c->count) return c->sel;
+	return s;
 }
 
-static void open_dir(int i)
+// ---- the browser --------------------------------------------------------------------------------------
+
+void browse_reload(void) { loaded = 0; }
+
+static void build_home(void)
 {
-	int j = 0;
-	if (top_kind(i, &j) != T_DIR) return;
-	TCHAR p[MAX_path_len];
-	item_path(i, p);
-	strcpy(br_path, p);
-	read_level();
-	dir_sel = 0; dir_pos = 0; dir_vel = 0;
-	g_wait = 0;
+	home_n = 0;
+	if (recent_n) home[home_n++] = H_CONTINUE;
+	home[home_n++] = H_RECENT;
+	home[home_n++] = H_FAV;
+	home[home_n++] = H_ALL;
+	home[home_n++] = H_SET;
+	S[HOME].count = home_n;
 }
 
-static void go_up(void)
+static void set_pick(BrowsePick *pick, int recent, int index, int resume, int clean, int keyL)
 {
-	if (at_root()) return;
-	char from[100];
-	strncpy(from, base_name(br_path), 99); from[99] = 0;
-	char *s = strrchr(br_path, '/');
-	if (s == br_path) br_path[1] = 0; else *s = 0;
-	read_level();
-	dir_sel = 0;
-	for (int i = 0; i < top_count(); i++) {
-		int j = 0;
-		if (top_kind(i, &j) == T_DIR && strcmp((char *)pFolder[j].filename, from) == 0) { dir_sel = i; break; }
-	}
-	dir_pos = dir_sel << 8; dir_vel = 0;
-	g_wait = 0;
+	pick->recent = recent; pick->index = index; pick->resume = resume;
+	pick->clean = clean; pick->keyL = keyL;
 }
 
-// asks, then deletes the chosen game from the card
-static void delete_game(void)
-{
-	if (recent_mode() || !g_count) return;
-	char name[100];
-	ui_display_name((char *)pFilename_buffer[game_sel].filename, name, sizeof name);
-	ui_confirm(gl_LSTART_help, name, "Delete this file from the SD card?", "B|CANCEL|A|DELETE");
-	scanKeys();                                 // only presses from here on count
-	keysDown(); keysUp();                       // (libgba keeps presses until they're read)
-	while (1) {
-		VBlankIntrWait();
-		scanKeys();
-		u16 k = keysDown();
-		if (k & KEY_A) {
-			TCHAR p[MAX_path_len];
-			item_path(g_for, p);
-			f_chdir(p);
-			f_unlink((TCHAR *)pFilename_buffer[game_sel].filename);
-			int keep = game_sel;
-			read_games(g_for);
-			game_sel = keep < g_count ? keep : (g_count ? g_count - 1 : 0);
-			game_pos = game_sel << 8; game_vel = 0;
-			break;
-		}
-		if (k & KEY_B) break;
-	}
-}
-
-// Presses are caught in the VBlank interrupt, so a frame that takes longer
-// to draw can't drop one.
-static volatile u16 k_down, k_up, k_now;
-#if defined(EZ_SIM) || defined(EZ_PERF)
-#define EZ_TIMING
-// timing, read by sim/perf.sh ("peek") and, in a PERF=1 build, shown at the
-// bottom of the screen: per part (1..7) count, total and longest draw, in
-// scanlines (228 a frame); sim_load the same for reading a folder's games
-volatile u32 sim_vbl, sim_t[8][3], sim_load[3];
-// scanlines since the frame began (sim_vbl counts at the start of VBlank,
-// line 160). Read twice if VBlank came between; and right at line 160 the
-// interrupt may not have counted yet (its flag still up in REG_IF).
-static u32 SIM_NOW(void)
-{
-	u32 v, l;
-	do { v = sim_vbl; l = ((*(vu16 *)0x04000006) + 68) % 228; } while (v != sim_vbl);
-	if (l < 114 && (*(vu16 *)0x04000202 & 1)) v++;
-	return v * 228 + l;
-}
-static void sim_count(volatile u32 *t, u32 d)
-{
-	t[0]++; t[1] += d;
-	if (d > t[2]) t[2] = d;
-}
-#endif
-static void keys_read(void)
-{
-	u16 k = ~REG_KEYINPUT & 0x3FF;
-	k_down |= k & ~k_now;
-	k_up |= k_now & ~k;
-	k_now = k;
-}
-static void key_irq(void)
-{
-#ifdef EZ_TIMING
-	sim_vbl++;
-#endif
-	keys_read();
-}
-static void keys_on(void)
-{
-	k_now = ~REG_KEYINPUT & 0x3FF;          // what is held coming in counts as already pressed
-	k_down = k_up = 0;
-	irqSet(IRQ_VBLANK, key_irq);
-	REG_DISPSTAT = (REG_DISPSTAT & 0xFF) | FRAME_LINE << 8;
-	irqEnable(IRQ_VCOUNT);
-}
-static void keys_off(void) { irqDisable(IRQ_VCOUNT); irqSet(IRQ_VBLANK, 0); }
-static void keys_take(u16 *down, u16 *held, u16 *up)
-{
-	REG_IME = 0;
-	keys_read();                             // as they are now, not at the last VBlank
-	*down = k_down; *up = k_up; *held = k_now;
-	k_down = k_up = 0;
-	REG_IME = 1;
-}
-
-#ifdef EZ_TIMING
-// PERF=1: the slowest frame of sliding and the slowest folder read, at the
-// top of the screen, to see on a cart whether it keeps up
-static void perf_note(void)
-{
-#ifdef EZ_PERF
-	u32 f = 0;
-	for (int p = 1; p < 8; p++) if (p != 3 && sim_t[p][2] > f) f = sim_t[p][2];   // 3: a whole redraw after a screen change
-	u32 l = sim_load[2];
-	if (f == shown_f && l == shown_l) return;
-	shown_f = f; shown_l = l;
-	char t[48];
-	sprintf(t, "FRAME %lu/228   FOLDER %lu MS", (unsigned long)f, (unsigned long)(l * 734 / 10000));
-	ui_bg(0, 0, UI_W, BAND_Y);
-	ui_label(UI_CX, PATH_BASE, t, UI_MUTE, 1);
-	ui_present(0, 0, UI_W, BAND_Y);
-#endif
-}
-#endif
-
-// reading a folder stops at this scanline, counted from the frame's start: a frame of
-// sliding takes at most 180 of 228, and a read only runs once it has stopped
-#define READ_UNTIL 222
+static void dirty_all(void) { for (int s = 0; s < LIST_SLOTS; s++) S[LIST].dirty[s] = 1; }
 
 void browse(TCHAR *path, BrowsePick *pick)
 {
+	recent_n = get_count();
+	load_favs();
+	int first = !started, had_continue = home_n && home[0] == H_CONTINUE;
+	started = 1;
+	build_home();
+	if (first) {
+		S[HOME].sel = 0;                       // Continue (or the first item if there's nothing to continue)
+		view = view_to = view_vel = 0;
+		l_kind = L_NONE;
+	} else if (had_continue != (home[0] == H_CONTINUE))
+		S[HOME].sel += home[0] == H_CONTINUE ? 1 : -1;
+	if (S[HOME].sel >= home_n) S[HOME].sel = home_n - 1;
+	if (S[HOME].sel < 0) S[HOME].sel = 0;
+	S[HOME].pos = S[HOME].sel << 8; S[HOME].vel = 0;
+	int kind = l_kind;
+	enter();
+	if (kind != L_NONE) list_open(kind, S[LIST].sel);
+	else S[LIST].count = 0;
+
+	int hold = 0, hold_dir = 0, hold_acc = 0, l_used = 0, sel_used = 0;
 #ifdef EZ_TIMING
-	u32 load_t0 = 0;
+	u32 last_vbl = vbl;
 #endif
-	if (!started) {
-		resume_last();
-		if (start_screen()) {                   // Continue: the game played last, from its state
-			last_game[g_for] = 0;
-			pick->recent = 1; pick->index = 0; pick->resume = 1; pick->clean = 0; pick->keyL = 0;
-			ui_fade_out();
-			return;
-		}
-	}
-	if (!loaded) { read_level(); if (dir_sel >= top_count()) dir_sel = 0; dir_pos = dir_sel << 8; dir_vel = 0; }
-	if (top_count() && dir_sel == 0 && has_recent && top_count() > 1 && g_for < 0) {
-		dir_sel = 1; dir_pos = 1 << 8; dir_vel = 0;         // start on the first folder, not on Recently played
-	}
-	if (g_for != dir_sel && top_count()) read_games(dir_sel);
-	if (!g_count) row = 0;
-
-	int hold = 0, hold_dir = 0, hold_acc = 0, l_used = 0, sel_used = 0, frame = 0, still = 0, dirty = 1;
-	int fade_after = 1;                        // fade in once the scales are drawn (after Settings, or a game that wasn't one)
-	int games_fade = 0;                        // the games scale fading in: 16 dark .. 0
-	draw_all();
-	keys_on();
-
 	while (1) {
-		IntrWait(1, IRQ_VCOUNT);
-		if (games_fade > 0) { games_fade -= 2; ui_band_dim(GAMES_Y, BAND_Y + BAND_H, games_fade); }
+#ifdef EZ_TIMING
+		phase = 0;
+#endif
+		VBlankIntrWait();
+#ifdef EZ_TIMING
+		phase = 1;
+		if (vbl - last_vbl > 1) { sim_t[0][0] += vbl - last_vbl - 1; sim_t[0][l_loading ? 1 : 2]++; }
+		last_vbl = vbl;
+#endif
+		vblank_work();
+#ifdef EZ_TIMING
+		{ int d = lines_since_vbl(); if (d > (int)sim_t[7][2]) sim_t[7][2] = d; sim_t[7][0]++; sim_t[7][1] += d; }
+#endif
+
 		u16 down, held, up;
 		keys_take(&down, &held, &up);
+#ifdef EZ_TIMING
+		phase = 2;
+#endif
+		int on_list = view_to != 0;
+		Scr *c = on_list ? &S[LIST] : &S[HOME];
+		int scr = on_list ? LIST : HOME;
 
-		// settings
-		if ((down & KEY_START) && !(held & KEY_L)) {
-			if (reading) { f_closedir(&dir); reading = 0; g_for = -1; }
-			games_fade = 0;
-			ui_fade_out();                      // settings fades in once drawn
-			keys_off();
-			settings_screen();
-			keys_on();
-			ui_fade_out();
-			draw_all();
-			dirty = 1;
-			fade_after = 1;
-			continue;
+		if (l_saved && ++l_saved > 30) {           // "Saved" for half a second, then Home
+			l_saved = 0;
+			draw_title();
+			view_to = 0;
+			on_list = 0;
 		}
-		if ((down & KEY_START) && (held & KEY_L)) {
-			l_used = 1;
-			if (row == 1) { keys_off(); delete_game(); keys_on(); draw_all(); dirty = 1; }
-			continue;
-		}
+		int busy = g_all > 0 || l_saved;           // fading in, or "Saved": keys wait
+		if (busy) down = up = 0;
 
-		// up/down: which scale
-		if ((down & KEY_UP) && row) row = 0;
-		if ((down & KEY_DOWN) && !row && g_for == dir_sel && g_count) row = 1;
-
-		// left/right; held, after a pause it moves on at a speed that builds
-		// from 1/7 to 1/2 of an item a frame over two seconds, so the scale
-		// glides rather than stepping in beats
+		// up/down; held, after a pause it moves on at a speed that builds
+		// from 1/7 to 1/2 of a row a frame over two seconds, so it glides
 		int move = 0;
-		if (down & (KEY_LEFT | KEY_RIGHT)) {
-			hold_dir = (down & KEY_LEFT) ? -1 : 1;
+		if (down & (KEY_UP | KEY_DOWN)) {
+			hold_dir = (down & KEY_UP) ? -1 : 1;
 			hold = 0;
-			hold_acc = 256 - 37;           // the first repeat comes at frame 17, as before
+			hold_acc = 256 - 37;
 			move = hold_dir;
-		} else if (hold_dir && (held & (hold_dir < 0 ? KEY_LEFT : KEY_RIGHT))) {
+		} else if (hold_dir && !busy && (held & (hold_dir < 0 ? KEY_UP : KEY_DOWN))) {
 			hold++;
 			if (hold >= 17) {
 				int rate = 37 + (hold - 17) * 3 / 4;
@@ -730,96 +1048,187 @@ void browse(TCHAR *path, BrowsePick *pick)
 				if (hold_acc >= 256) { hold_acc -= 256; move = hold_dir; }
 			}
 		} else hold_dir = 0;
-		if (move) {
-			if (row) { int s = game_sel + move; if (s >= 0 && s < g_count) game_sel = s; }
-			else pick_dir(dir_sel + move);
-		}
+		if (move && !(on_list && l_loading)) c->sel = step_sel(c, scr, move);
 
-		// L / R: a letter back / on. L acts when let go, unless A or START went with it.
+		int game = on_list && is_game(c->sel);
+		char p[MAX_path_len + 104];
+
+		// L: a letter back when let go, unless it went with A, START or SELECT; R: a letter on
 		if (down & KEY_L) l_used = 0;
-		if ((up & KEY_L) && !l_used) {
-			RuleScale s = row ? (RuleScale){ g_count, game_sel, 0, game_name } : (RuleScale){ top_count(), dir_sel, 0, top_name };
-			int t = letter_jump(&s, -1);
-			if (row) game_sel = t; else pick_dir(t);
-		}
-		if (down & KEY_R) {
-			RuleScale s = row ? (RuleScale){ g_count, game_sel, 0, game_name } : (RuleScale){ top_count(), dir_sel, 0, top_name };
-			int t = letter_jump(&s, 1);
-			if (row) game_sel = t; else pick_dir(t);
+		if ((held & KEY_L) && (down & (KEY_A | KEY_START | KEY_SELECT))) l_used = 1;
+		if ((up & KEY_L) && !l_used && on_list && !l_loading && l_kind != L_NONE)
+			c->sel = l_kind == L_SET ? set_section(c->sel, -1) : letter_jump(-1);
+		if ((down & KEY_R) && on_list && !l_loading && l_kind != L_NONE)
+			c->sel = l_kind == L_SET ? set_section(c->sel, 1) : letter_jump(1);
+
+		// L + SELECT: add or take out a favourite
+		if ((down & KEY_SELECT) && (held & KEY_L)) {
+			sel_used = 1;
+			if (game) {
+				game_path(c->sel, p);
+				int k = fav_find(p);
+				if (k >= 0) fav_gone[k] = 1;       // out of the list now; the file is written without it
+				else if (fav_n < FAV_MAX && strlen(p) < FAV_LEN) {
+					for (int j = fav_n; j > 0; j--) { strcpy(fav[j], fav[j - 1]); fav_gone[j] = fav_gone[j - 1]; }
+					strcpy(fav[0], p);
+					fav_gone[0] = 0; fav_n++;
+				}
+				fav_dirty = 1;
+				if (l_kind == L_FAV) list_refresh();
+				else c->dirty[slot_for(c, c->sel)] = 1;   // its tick
+			}
 		}
 
-		// A: open or play; SELECT, let go without A: resume
-		if (down & KEY_SELECT) sel_used = 0;
+		// START: Settings; in Settings, save
+		if ((down & KEY_START) && !(held & KEY_L)) {
+			if (on_list && l_kind == L_SET) {
+				set_save();
+				l_saved = 1;
+				draw_title();
+				dirty_all();
+			} else {
+				if (l_kind == L_ALL || l_kind == L_RECENT || l_kind == L_FAV) sel_mem[l_kind] = S[LIST].sel;
+				list_open(L_SET, 0);
+				for (int k = 0; k < home_n; k++) if (home[k] == H_SET) S[HOME].sel = k;
+				view_to = 240 << 12;
+			}
+		}
+
+		// L + START: delete the game from the card
+		if ((down & KEY_START) && (held & KEY_L) && game && l_kind == L_ALL) {
+			char name[100];
+			int keep = c->sel;
+			ui_display_name(GAME(keep), name, sizeof name);
+			leave();
+			ui_confirm(gl_LSTART_help, name, "Delete this file from the SD card?", "B|CANCEL|A|DELETE");
+			ui_fade_in();
+			int yes = 0;
+			u16 was = ~REG_KEYINPUT & 0x3FF;
+			while (1) {
+				VBlankIntrWait();
+				u16 k = ~REG_KEYINPUT & 0x3FF, d = k & ~was;
+				was = k;
+				if (d & KEY_A) { yes = 1; break; }
+				if (d & KEY_B) break;
+			}
+			if (yes) {
+				f_chdir(br_path);
+				f_unlink((TCHAR *)GAME(keep));
+				loaded = 0;
+			}
+			enter();
+			list_open(L_ALL, keep);
+			continue;
+		}
+
+		// SELECT, let go alone: resume; A or right: open or play (with SELECT: without add-ons, with L: multiboot)
+		if ((down & KEY_SELECT) && !(held & KEY_L)) sel_used = 0;
 		if ((held & KEY_SELECT) && (down & ~KEY_SELECT)) sel_used = 1;
-		int resume = (up & KEY_SELECT) && !sel_used && can_resume;
-		if ((down & KEY_A) || resume) {
-			if (held & KEY_L) l_used = 1;
-			if (row == 1 && g_count) {
-				last_game[g_for] = game_sel;
-				pick->recent = recent_mode();
-				pick->index = game_sel;
-				pick->resume = resume;
-				pick->clean = !resume && (held & KEY_SELECT) != 0;
-				pick->keyL = !resume && (held & KEY_L) != 0;
-				if (!pick->recent) item_path(g_for, path);
-				ui_fade_out();                  // the loading screen fades in
-				keys_off();
-				return;
+		int resume = (up & KEY_SELECT) && !sel_used;
+		int set_list = on_list && l_kind == L_SET;
+		int a = (down & KEY_A) || ((down & KEY_RIGHT) && !set_list);
+		if (resume || a) {
+			int clean = !resume && (held & KEY_SELECT) != 0, keyL = !resume && (held & KEY_L) != 0;
+			if (!on_list) {
+				int h = home[S[HOME].sel];
+				if (h == H_CONTINUE) {                 // the game played last, from its state if it has one
+					int st = !clean && !keyL && has_state((char *)p_recently_play[0]);
+					if (!resume || st) {
+						set_pick(pick, 1, 0, st, clean, keyL);
+						leave();
+						return;
+					}
+				} else if (a) {
+					int kd = h == H_RECENT ? L_RECENT : h == H_FAV ? L_FAV : h == H_ALL ? L_ALL : L_SET;
+					if (kd != l_kind || kd == L_SET || kd == L_FAV) list_open(kd, kd == L_SET ? 0 : sel_mem[kd]);
+					view_to = 240 << 12;
+				}
+			} else if (!l_loading && c->count) {
+				if (l_kind == L_ALL && c->sel < nf) {
+					if (a) {                           // a folder: open it here
+						char np[MAX_path_len + 104];
+						join(np, br_path, FOLDER(c->sel));
+						if (strlen(np) < MAX_path_len - 1) {
+							strcpy(br_path, np);
+							loaded = 0;
+							list_open(L_ALL, 0);
+						}
+					}
+				} else if (game) {
+					game_path(c->sel, p);
+					int st = resume && has_state(p);
+					if (!resume || st) {
+						sel_mem[l_kind] = c->sel;
+						if (l_kind == L_RECENT) set_pick(pick, 1, c->sel, st, clean, keyL);
+						else if (l_kind == L_ALL) { strcpy(path, br_path); set_pick(pick, 0, order_g[c->sel - nf], st, clean, keyL); }
+						else {                         // a favourite: its folder, and its file as the only one read
+							char *s = strrchr(p, '/');
+							*s = 0;
+							strcpy(path, p[0] ? p : "/");
+							memset(pFilename_buffer[0].filename, 0, sizeof pFilename_buffer[0].filename);
+							strncpy((char *)pFilename_buffer[0].filename, s + 1, 99);
+							loaded = 0;
+							set_pick(pick, 0, 0, st, clean, keyL);
+						}
+						leave();
+						return;
+					}
+				} else if (set_list && (down & KEY_A)) {
+					if (set_change(c->sel, 0)) dirty_all();
+				}
 			}
-			if (row == 0 && top_count()) {
-				int j = 0;
-				if (g_for != dir_sel) read_start(dir_sel);
-				read_step(0);
-				if (top_kind(dir_sel, &j) == T_DIR && g_has_dirs) { open_dir(dir_sel); draw_top(); }
-				else if (g_count) row = 1;
-			}
-		}
-		// B: back to the folders, then up a folder
-		if (down & KEY_B) {
-			if (row) row = 0;
-			else if (!at_root()) { go_up(); draw_top(); }
 		}
 
-		// the games follow the folder once it has stopped (read a piece a frame,
-		// after drawing, below); moving on drops a read
-		if (reading && g_for != dir_sel) { f_closedir(&dir); reading = 0; g_for = -1; }
-		if (g_for != dir_sel) {
-			if (g_wait > 0) g_wait--;
-			if (g_wait <= 0 && (dir_pos >> 8) == dir_sel) {
-#ifdef EZ_TIMING
-				load_t0 = SIM_NOW();
-#endif
-				read_start(dir_sel);
-				if (!reading) { dirty = 1; if (g_count) { games_fade = 16; ui_band_dim(GAMES_Y, BAND_Y + BAND_H, 16); } }
+		// Settings: left / right change the setting
+		if (set_list) {
+			int d = (down & KEY_LEFT) ? -1 : (down & KEY_RIGHT) ? 1 : 0;
+			if (d && set_change(c->sel, d)) dirty_all();
+		}
+
+		// B or left: back (up a folder, or Home)
+		int back = (down & KEY_B) || ((down & KEY_LEFT) && !set_list);
+		if (back && on_list) {
+			if (l_kind == L_ALL && !at_root()) {
+				char *s = strrchr(br_path, '/');
+				strncpy(select_after, s + 1, 99); select_after[99] = 0;
+				if (s == br_path) br_path[1] = 0; else *s = 0;
+				loaded = 0;
+				list_open(L_ALL, 0);
+			} else {
+				if (l_kind != L_SET && l_kind != L_NONE) sel_mem[l_kind] = c->sel;
+				view_to = 0;
 			}
 		}
-		if (!g_count) row = 0;
 
-		int part = rule_spring(&dir_pos, &dir_vel, dir_sel) | rule_spring(&game_pos, &game_vel, game_sel) << 1;
-		if (dot_moves) part |= 2;
-		int t = row ? 16 : 0;
-		if (dot != t) { dot += dot < t ? 1 : -1; part |= 4; }      // about 0.25 s from one to the other
-		still = part || hold_dir || move ? 0 : still + 1;
-		// the arrows only move the scales and the square, drawn above as they move
-		if (dirty || (down & ~(KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) part = 3;
-#ifdef EZ_TIMING
-		u32 t0 = SIM_NOW();
-#endif
-		if (part) draw_band(part);
-		if (fade_after) { ui_fade_in(); fade_after = 0; }
-#ifdef EZ_TIMING
-		if (part) sim_count(sim_t[part], SIM_NOW() - t0);
-		if (frame % 30 == 0) perf_note();
-#endif
-		dirty = 0;
-		frame++;
-		update_resume(still > 5);
-		if (reading && read_step(READ_UNTIL)) {
-			dirty = 1;
-			if (g_count) { games_fade = 16; ui_band_dim(GAMES_Y, BAND_Y + BAND_H, 16); }
-#ifdef EZ_TIMING
-			sim_count(sim_load, SIM_NOW() - load_t0);
-#endif
+		// motion: rows on rule_spring, never more than 3 rows from where they go; the slide on its own spring
+		int moving = 0;
+		for (int k = 0; k < 2; k++) {
+			Scr *m = &S[k];
+			s32 t = m->sel << 8;
+			if (m->pos < t - (3 << 8)) { m->pos = t - (3 << 8); m->vel = 0; }
+			if (m->pos > t + (3 << 8)) { m->pos = t + (3 << 8); m->vel = 0; }
+			if (rule_spring(&m->pos, &m->vel, m->sel)) moving |= 1 << k;
 		}
+		int sliding = slide_spring(&view, &view_vel, view_to);
+
+		// fades: in on entering; the list's rows once they are all there
+		if (g_all > 0) g_all = g_all > 3 ? g_all - 3 : 0;
+		if (g_list > 0 && list_ready()) g_list = g_list > 3 ? g_list - 3 : 0;
+
+		plan_regs();
+		// draw what comes next, then read
+#ifdef EZ_TIMING
+		phase = 3;
+#endif
+		int left = render(HOME, S[HOME].pos, 150);           // a row takes up to ~70 lines
+		left |= render(LIST, S[LIST].pos, 150);
+#ifdef EZ_TIMING
+		phase = 4;
+#endif
+		if (!left) list_work(175);                             // a folder entry up to ~40
+		if (!left && fav_dirty && boot_vbl > FAV_WAIT && !moving && !sliding && !l_loading) write_favs();
+#ifdef EZ_TIMING
+		sim_count(sim_t[sliding ? 2 : moving & 2 ? 1 : moving & 1 ? 4 : 3], lines_since_vbl());
+#endif
 	}
 }

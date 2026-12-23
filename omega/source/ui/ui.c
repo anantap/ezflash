@@ -269,6 +269,13 @@ void ui_fade_out(void)
 	dark = 1;
 }
 
+void ui_dark(void)
+{
+	R_BLDCNT = DIM_BG2;
+	R_BLDY = 16;
+	dark = 1;
+}
+
 void ui_fade_in(void)
 {
 	if (!dark) return;
