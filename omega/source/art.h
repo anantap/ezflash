@@ -20,8 +20,17 @@ enum { ART_NONE, ART_BUSY, ART_READY };
 // What the launcher wants to show: path NULL for nothing. Drops a read for
 // anything else. The art in VRAM changes only while it isn't shown.
 void art_want(const char *path, int side);
-// Goes on with it until line `until` of the frame.
-void art_work(int until);
-int  art_state(void);                       // of what was last wanted
+// Goes on with it until line `until` of the frame. ART_OPEN_ROM: it may open
+// a game to read its code (a few frames' worth in a big folder: only once
+// the list stands still). ART_VRAM: no art shows, so the palette and the
+// tiles may change; without it the read stops short of them.
+#define ART_OPEN_ROM 1
+#define ART_VRAM     2
+void art_work(int until, int flags);
+int  art_state(void);
+// Reads a game's code into the cache, if it isn't there, so its art can
+// start without opening it. Returns 0 if it should be asked again (too late
+// in the frame). Opening it can take a few frames: only while all rests.
+int  art_prefetch(const char *path);                       // of what was last wanted
 void art_reset(void);                       // VRAM was cleared: convert again when wanted
 #endif

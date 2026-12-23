@@ -8,13 +8,8 @@ press DOWN
 wait 20
 press A
 wait 60
-press DOWN
-press DOWN
-press DOWN
-press DOWN
-press DOWN
+press R
 wait 30
-press A
 wait 200
 peek SIM_LOAD 3
 hold DOWN
@@ -45,5 +40,5 @@ hold DOWN
 wait 120
 release
 wait 30
-peek SIM_T 24
+peek SIM_T 27
 peek SIM_PHASE 8

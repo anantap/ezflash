@@ -21,17 +21,17 @@ has an extra LED page.
 |---|---|
 | ![stock](docs/omega/stock.png) | ![new](docs/omega/01-home.png) |
 
-| Opening a list | Recently played, with its art | All games: letters, art |
+| Opening a list | Recently played, with its art | All games, with its art |
 |---|---|---|
 | ![](docs/omega/02-slide.png) | ![](docs/omega/03-recent.png) | ![](docs/omega/04-all-games.png) |
 
-| A folder, a long name cut | Favourites | Settings |
+| All games: a folder and its subfolder | Favourites | Settings |
 |---|---|---|
 | ![](docs/omega/05-folder.png) | ![](docs/omega/06-favourites.png) | ![](docs/omega/07-settings.png) |
 
-| Settings, In game | An empty folder | Nothing played yet | 400 games |
+| Settings, In game | A long folder name | Nothing played yet | 400 games |
 |---|---|---|---|
-| ![](docs/omega/08-settings-in-game.png) | ![](docs/omega/09-empty-folder.png) | ![](docs/omega/10-nothing-played.png) | ![](docs/omega/11-big-folder.png) |
+| ![](docs/omega/08-settings-in-game.png) | ![](docs/omega/09-long-folder.png) | ![](docs/omega/10-nothing-played.png) | ![](docs/omega/11-big-folder.png) |
 
 | Loading, with add-ons |
 |---|
@@ -49,15 +49,16 @@ other at the seam like two halves of one ruler: a 4 px tick at each item, a
 The chosen row stays in the middle of the screen and the list moves behind it,
 with an 8 px white line on the scale (violet on a favourite) and Ukur's violet
 square beside the name. Rows are 24 px apart. The list's title is big and
-white over its first row, and goes up with it. In All games each new first
-letter has a big grey letter over it. Names fade out at the top and bottom
+white over its first row, and goes up with it. All games is every game on the
+card in one list, each folder's games under its name in big grey type.
+Names fade out at the top and bottom
 edges. A game's name is cut where its art begins, fading out.
 
 **Box art** comes from the IMGS pack, the thumbnails the stock kernel shows
 (see Installing). A game's art fills the half of the screen away from the
 names, at twice its size, fading to black towards them: on the right in a
 list, on the left for Continue. It goes as soon as anything moves and comes
-back about half a second after everything stops. Starting a game fades the
+back about half a second after a press. Starting a game fades the
 screen to black, art and all, then the loading screen comes. GBA games only:
 the art is found by the game code in the ROM's header, which GB, GBC and NES
 games don't have. A game with no picture leaves the half black.
@@ -66,8 +67,8 @@ games don't have. A game with no picture leaves the half black.
 |---|---|
 | Up / down | Move; hold to glide |
 | A or right | Open, or play with the add-ons switched on in Settings |
-| B or left | Back: up a folder, then to Home |
-| L / R | Back / on to the next first letter (in Settings: a section) |
+| B or left | Back to Home |
+| L / R | Back / on to the next folder in All games, the next first letter in the other lists, a section in Settings |
 | L + SELECT | Add or take out a favourite |
 | SELECT | Resume the game from its save state |
 | SELECT + A | Play once without any add-ons |
@@ -79,9 +80,14 @@ games don't have. A game with no picture leaves the half black.
   menu** in a game, which restarts the kernel). A plays the game played last,
   from its save state when it has one. It isn't there until a game has been
   played.
-- **All games** is the card's folders and games; a folder ends in "/" and
-  opens in the same list. The kernel's own folders (SAVER, IMGS, RTS) are left
-  out.
+- **All games** is every game on the card in one list: the games in the
+  card's root first, then each folder's under its name, folders in name order
+  and a subfolder's right after its folder ("Homebrew / Jam entries"). A
+  folder with no games doesn't show. Nothing opens or closes: L and R jump
+  to the next or the folder before (or the top of this one). The kernel's own
+  folders (SAVER, IMGS, RTS) are left out. Up to 1,024 games and 254 folders,
+  as long as their names fit the kernel's file buffer (about 53 KB, 51
+  letters a name on average for 1,024); past that the rest are left out.
 - **Favourites** are full paths, one a line, in `/Favourites.txt` on the
   card, apart from the saves. A favourite whose file has gone is skipped. The
   file is only written once the menu has run 12 s (a save state saved just
@@ -113,30 +119,38 @@ of the chosen row is a palette, so it follows the list as it moves.
 
 The art is four 8-bit affine sprites at twice their size, semi-transparent
 over the black backdrop, so the GBA's blending fades it in and out. Once the
-list is still, the game's code and its thumbnail are read a piece per frame
-(`omega/source/art.c`), then turned into the 224 colours a sprite palette
-leaves room for: the picture's most used colours (on 4 bits a channel),
-averaged, with Floyd–Steinberg dithering for the rest. The fade towards the
-names is part of the picture before it is reduced. Moving on drops the read.
+choice has stood two frames, the game's code and its thumbnail are read a
+piece per frame (`omega/source/art.c`), then turned into the 224 colours a
+sprite palette leaves room for: the picture's most used colours (on 4 bits a
+channel), averaged, with Floyd–Steinberg dithering for the rest. The fade
+towards the names is part of the picture before it is reduced. Every other
+colour's nearest of the 224 is found for all 4,096 at once, spreading them
+out over the colour cube a channel at a time (about 3 frames). Moving on drops
+the read. In the emulator the art starts to show 25 frames (0.4 s) after a
+press; on a cart, reading the picture from the SD card adds to that.
+
+A game's code is the one thing that needs its ROM opened, which can take a few
+frames in a big folder, so that waits until the list stands still. The last
+64 codes are kept, and while you rest on a game the codes of the games above
+and below it are read too, so moving one game on opens nothing.
 
 In the emulator, at a real cart's memory timings (`sim/perf.sh`):
 
 | | Work per frame (of 228 scanlines) |
 |---|---|
-| List gliding | 53 on average, 208 at most |
-| Screen slide | 29 on average, 194 at most |
-| Drawing a row | 46 on average, 64 at most |
-| VBlank work | 9 on average, 42 at most |
-| 400-game folder | read in 1.5 s, a piece per frame; nothing waits for it |
+| List gliding | 61 on average, 201 at most |
+| Screen slide | 61 on average, 215 at most |
+| Drawing a row | 54 on average, 77 at most |
+| VBlank work | 9 on average, 37 at most |
+| A card with 414 games | read in 1.6 s, a piece per frame; nothing waits for it |
 
-No frame is missed while anything moves, also while the big folder loads.
-Frames are missed only while the list is at rest: opening a ROM to read its
-game code can take a few frames in a big folder (FatFs looks the name up in
-the folder), as in the stock kernel, which does it on every move. Nothing
-moves then, but a button pressed at that moment is answered a few frames
-late. The last 64 codes read are kept, so going back to a game opens nothing.
-Reading a folder stops in time for the next frame, and moving on drops the
-read. The slide is a softer spring than the lists' (about 1/3 s, no overshoot
+No frame is missed while anything moves or fades, also while the card is
+read. Frames are missed only while everything is at rest: opening a ROM to
+read its game code can take a few frames in a big folder (FatFs looks the
+name up in the folder), as in the stock kernel, which does it on every move.
+Nothing moves then, but a button pressed at that moment is answered a few
+frames late. Reading the card stops in time for the next frame; leaving All
+games before it is read drops the read. The slide is a softer spring than the lists' (about 1/3 s, no overshoot
 you can see), kept in 1/4096 px so it settles; the lists keep `rule_spring()`.
 
 ### In-game menu

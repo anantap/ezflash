@@ -120,26 +120,38 @@ static int l_loading;              // still reading it: no rows yet
 static int l_saved;                // Settings saved: "Saved" for a moment, then Home
 static int sel_mem[5];             // where each list was left
 
-// All games: the folder open, its folders first, then its games
-static TCHAR br_path[MAX_path_len] = "/";
-static int nf, ng, reading, r_nf, r_ng, loaded;
-static char select_after[100];     // going up: the folder to land on
-static u16 order_g[MAX_files];
-static u8 order_f[MAX_folder];
-// The rows of All games: folders in name order, then games, each new first
-// letter of a game with a row of its own above it (a head). The buffers keep
-// the order they were read in: order_f[] and order_g[] put them in order.
+// All games: every game on the card, in one list. The card's root's games
+// first, then each folder's under its name (a big grey head), folders in name
+// order and each folder's games in name order, as the card is read: a folder
+// at a time, its subfolders next (depth first).
+//
+// The names are kept packed, one after the other: games' in the kernel's
+// file buffer (pFilename_buffer, but for its last entry, which holds the
+// game picked), folders' in its folder buffer.
 extern u8 pReadCache[];
-#define ROWS_MAX  (MAX_files + MAX_folder + 64)
+#define G_MAX     1024
+#define F_MAX     255                    // folders; 0 is the card's root
+#define ROWS_MAX  (G_MAX + F_MAX)
 #define rows      ((u16 *)(pReadCache + 0x1E000))
-_Static_assert(0x1E000 + ROWS_MAX * 2 <= 0x20000, "the rows fit the buffer");
-#define R_HEAD    0x8000             // the low byte is its letter
-#define R_GAME    0x4000             // the low bits: the game's place in name order
-static int nr;
+#define game_off  ((u16 *)(pReadCache + 0x1EA00))
+#define game_dir  ((u8 *)(pReadCache + 0x1F200))
+#define fold_off  ((u16 *)(pReadCache + 0x1F600))
+#define fold_par  ((u8 *)(pReadCache + 0x1F800))
+#define fstack    ((u8 *)(pReadCache + 0x1F900))
+#define fsub      ((u8 *)(pReadCache + 0x1FA00))
+_Static_assert(0x1E000 + ROWS_MAX * 2 <= 0x1EA00 && 0x1FA00 + 256 <= 0x20000, "All games fits the buffer");
+#define G_POOL    ((char *)pFilename_buffer)
+#define G_POOL_N  (sizeof(FM_FILE_FS) * (MAX_files - 1))
+#define PICK_SLOT (MAX_files - 1)
+#define F_POOL    ((char *)pFolder)
+#define F_POOL_N  (sizeof(FM_Folder_FS) * MAX_folder)
+#define R_HEAD    0x8000                 // a folder's head: the low byte is the folder
+#define R_GAME    0x4000                 // a game: the low bits are its number
+static int nr, ng, nfold, g_used, f_used, nstack, nsub;
+static int reading, loaded, cur_dir, seg, seg_games, more_games;
 #define R_IX(i)   (rows[i] & 0x3FFF)
-#define IS_FOLDER(i) (!(rows[i] & (R_HEAD | R_GAME)))
-#define FOLDER(i) ((char *)pFolder[order_f[R_IX(i)]].filename)
-#define GAME(i)   ((char *)pFilename_buffer[order_g[R_IX(i)]].filename)
+#define GAME(i)   (G_POOL + game_off[R_IX(i)])
+#define FNAME(k)  (F_POOL + fold_off[k])
 static int need_open;              // a folder to open, in a frame's spare time
 
 // ---- favourites -----------------------------------------------------------------------
@@ -187,8 +199,9 @@ static int fade_cur;
 // 3 still, 4 Home moving) count, total and most scanlines of work after the
 // VBlank (a frame is 228); sim_t[0][0] frames missed. sim_load: reading a
 // folder, from start to end, in scanlines.
-volatile u32 sim_vbl, sim_t[8][3], sim_load[3], sim_phase[8];
-static volatile int phase;                     // what the frame is doing, when a VBlank comes in the middle
+volatile u32 sim_vbl, sim_t[9][3], sim_load[3], sim_phase[8];
+static volatile int phase;
+static int sim_was_moving;                    // the frame before moved something you can see                     // what the frame is doing, when a VBlank comes in the middle
 static void sim_count(volatile u32 *t, u32 d) { t[0]++; t[1] += d; if (d > t[2]) t[2] = d; }
 #endif
 
@@ -201,7 +214,20 @@ static const char *base_name(const char *path)
 	const char *s = strrchr(path, '/');
 	return s ? s + 1 : path;
 }
-static int at_root(void) { return strcmp(br_path, "/") == 0; }
+// folder k's path from the root ("/A/B"), or with sep between names and no
+// leading one ("A / B") for its head
+static void folder_path(int k, char *out, const char *sep)
+{
+	int chain[32], n = 0;
+	for (int f = k; f && n < 32; f = fold_par[f]) chain[n++] = f;
+	out[0] = 0;
+	if (!sep) strcpy(out, n ? "" : "/");
+	while (n--) {
+		if (sep) { if (out[0]) strcat(out, sep); }
+		else strcat(out, "/");
+		strcat(out, FNAME(chain[n]));
+	}
+}
 static void join(char *out, const char *a, const char *b)
 {
 	if (strcmp(a, "/")) { strcpy(out, a); strcat(out, "/"); } else strcpy(out, "/");
@@ -224,7 +250,7 @@ static void game_path(int i, char *out)
 {
 	if (l_kind == L_RECENT) strcpy(out, (char *)p_recently_play[i]);
 	else if (l_kind == L_FAV) strcpy(out, fav[fav_list[i]]);
-	else join(out, br_path, GAME(i));
+	else { char d[MAX_path_len]; folder_path(game_dir[R_IX(i)], d, 0); join(out, d, GAME(i)); }
 }
 
 static const char *item_name(int i, char *buf, int size)
@@ -234,7 +260,6 @@ static const char *item_name(int i, char *buf, int size)
 	case L_FAV:    ui_display_name(base_name(fav[fav_list[i]]), buf, size); return buf;
 	case L_SET:    return set_name(i);
 	default:
-		if (IS_FOLDER(i)) { snprintf(buf, size, "%s/", FOLDER(i)); return buf; }
 		ui_display_name(GAME(i), buf, size);
 		return buf;
 	}
@@ -290,9 +315,10 @@ static void draw_item(int scr, int i)
 		tl_fit(x, TL_BASE, NAME_W - vw - (vw ? 12 : 0), set_name(i), 0, 0);
 		return;
 	}
-	if (is_head(LIST, i)) {                        // a letter, big and grey, over its games
-		char l[2] = { rows[i] & 0xFF, 0 };
-		tl_text(&ui_font_title, x, TL_BASE_BIG, l, 0, TL_W);
+	if (is_head(LIST, i)) {                        // a folder's name, big and grey, over its games
+		char l[MAX_path_len];
+		folder_path(rows[i] & 0xFF, l, " / ");
+		tl_cut(&ui_font_title, x, TL_BASE_BIG, NAME_W, l, 0, 0);
 		return;
 	}
 	tl_cut(UI_NAME, x, TL_BASE, CUT_W, item_name(i, t, sizeof t), 0, 0);
@@ -575,6 +601,7 @@ static u16 obj0(int y, int on) { return on ? (y & 0xFF) : 0x0200; }
 static int art_k;                  // how much it shows, 0 .. 64
 static int art_side = ART_LIST;
 static char art_path[MAX_path_len + 104];   // the game whose art is in VRAM, or is coming
+static int settled;                // the choice has stood a few frames: the art may load
 static int art_rest;               // frames everything has been still
 
 static void art_oam(Regs *r, int v)
@@ -720,114 +747,128 @@ static void leave(void)
 }
 
 // ---- reading -------------------------------------------------------------------------------------
-// A folder is read a piece at a time, in a frame's spare time: folders and
-// games are kept in name order as they come (order_f[] and order_g[] hold
-// their indices, each put in its place by a binary search), and the buffers
-// themselves are put in that order at the end. Moving on drops a read.
+// The card is read a piece at a time, in a frame's spare time: a folder's
+// games go into its part of the rows in name order as they come (each put in
+// its place by a binary search), its subfolders into a list in name order,
+// which goes on the stack to read next. Moving on drops a read.
 
 static int hidden(const char *name)
 {
-	return at_root() && (!strcasecmp(name, "SAVER") || !strcasecmp(name, "IMGS") || !strcasecmp(name, "RTS"));
+	return cur_dir == 0 && (!strcasecmp(name, "SAVER") || !strcasecmp(name, "IMGS") || !strcasecmp(name, "RTS"));
 }
 static int is_dir(FILINFO *fi) { return fi->fattrib & AM_DIR; }
 
 static IWRAM_CODE ARM_CODE __attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
-void open_g(int lo, int n) { for (int k = n; k > lo; k--) order_g[k] = order_g[k - 1]; }
-static IWRAM_CODE ARM_CODE __attribute__((noinline, optimize("no-tree-loop-distribute-patterns")))
-void open_f(int lo, int n) { for (int k = n; k > lo; k--) order_f[k] = order_f[k - 1]; }
+void open_rows(int lo, int n) { for (int k = n; k > lo; k--) rows[k] = rows[k - 1]; }
 
 #ifdef EZ_TIMING
 static u32 read_t0;
 #endif
 
+static int pool_add(char *pool, int *used, int size, const char *name)
+{
+	int n = strlen(name) + 1;
+	if (*used + n > size) return -1;
+	memcpy(pool + *used, name, n);
+	*used += n;
+	return *used - n;
+}
+
 static void read_start(void)
 {
 	if (reading) f_closedir(&dir);
-	reading = 0; r_nf = r_ng = 0;
-	loaded = 0;
+	reading = 0; loaded = 0;
+	nr = ng = g_used = f_used = nsub = more_games = 0;
+	nfold = 1; fold_off[0] = 0; fold_par[0] = 0;
+	pool_add(F_POOL, &f_used, F_POOL_N, "");
+	nstack = 1; fstack[0] = 0;
+	cur_dir = -1;
 #ifdef EZ_TIMING
 	read_t0 = sim_vbl * 228 + lines_since_vbl();
 #endif
-#ifdef EZ_TIMING
-	int t0 = lines_since_vbl();
-#endif
-	if (f_opendir(&dir, br_path) == FR_OK) reading = 1;
-#ifdef EZ_TIMING
-	{ int d = (lines_since_vbl() - t0 + 228) % 228; if (d > (int)sim_t[5][1]) sim_t[5][1] = d; }
-#endif
-}
-
-// a name's letter, as its head shows it: A..Z, anything else #
-static int letter_of(const char *t)
-{
-	int c = (u8)t[0];
-	if (c >= 'a' && c <= 'z') c -= 32;
-	return c >= 'A' && c <= 'Z' ? c : '#';
-}
-
-static void build_rows(void)
-{
-	nr = 0;
-	for (int k = 0; k < nf; k++) rows[nr++] = k;
-	int last = 0;
-	for (int k = 0; k < ng; k++) {
-		int l = letter_of((char *)pFilename_buffer[order_g[k]].filename);
-		if (l != last) { rows[nr++] = R_HEAD | l; last = l; }
-		rows[nr++] = R_GAME | k;
-	}
 }
 
 static void read_finish(void)
 {
 	if (reading) f_closedir(&dir);
 	reading = 0;
-	nf = r_nf; ng = r_ng;
-	build_rows();
 	loaded = 1;
 #ifdef EZ_TIMING
 	sim_count(sim_load, sim_vbl * 228 + lines_since_vbl() - read_t0);
 #endif
 }
 
-// Reads on until line `until` of the frame. Returns 1 once the folder is read.
+// the folder read: its head goes if it has no games, its subfolders go on the stack
+static void folder_done(void)
+{
+	f_closedir(&dir);
+	reading = 0;
+	if (cur_dir && nr == seg_games) nr = seg;
+	for (int k = nsub - 1; k >= 0 && nstack < 256; k--) fstack[nstack++] = fsub[k];
+	nsub = 0;
+	cur_dir = -1;
+}
+
+// Reads on until line `until` of the frame. Returns 1 once the card is read.
 static int read_step(int until)
 {
-	if (!reading) return 1;
 	while (lines_since_vbl() < until) {
+		if (cur_dir < 0) {                                  // the next folder
+			if (!nstack) { read_finish(); return 1; }
+			if (lines_since_vbl() > 100) return 0;          // opening one takes up to ~110 lines
+			char p[MAX_path_len];
+			int k = fstack[--nstack];
+			folder_path(k, p, 0);
+#ifdef EZ_TIMING
+			int t0 = lines_since_vbl();
+#endif
+			if (f_opendir(&dir, p) != FR_OK) continue;
+#ifdef EZ_TIMING
+			{ int d = (lines_since_vbl() - t0 + 228) % 228; if (d > (int)sim_t[5][1]) sim_t[5][1] = d; }
+#endif
+			reading = 1; cur_dir = k;
+			seg = nr;
+			if (k) rows[nr++] = R_HEAD | k;
+			seg_games = nr;
+			continue;
+		}
 #ifdef EZ_TIMING
 		int t0 = lines_since_vbl();
 #endif
-		if (f_readdir(&dir, &fileinfo) != FR_OK || !fileinfo.fname[0]) { read_finish(); return 1; }
+		if (f_readdir(&dir, &fileinfo) != FR_OK || !fileinfo.fname[0]) { folder_done(); continue; }
 #ifdef EZ_TIMING
 		{ int d = lines_since_vbl() - t0; if (d > (int)sim_t[5][2]) sim_t[5][2] = d; sim_t[5][0]++; }
 #endif
 		if (fileinfo.fname[0] == '.') continue;
 		if (is_dir(&fileinfo)) {
-			if (r_nf >= MAX_folder || hidden(fileinfo.fname)) continue;
-			int n = r_nf++;
-			memcpy(pFolder[n].filename, fileinfo.fname, 100);
-			pFolder[n].filename[99] = 0;
-			int lo = 0, hi = n;
+			if (nfold >= F_MAX || hidden(fileinfo.fname)) continue;
+			int o = pool_add(F_POOL, &f_used, F_POOL_N, fileinfo.fname);
+			if (o < 0) continue;
+			int n = nfold++;
+			fold_off[n] = o; fold_par[n] = cur_dir;
+			int lo = 0, hi = nsub;
 			while (lo < hi) {
 				int mid = (lo + hi) >> 1;
-				if (strcasecmp((char *)pFolder[order_f[mid]].filename, (char *)pFolder[n].filename) <= 0) lo = mid + 1; else hi = mid;
+				if (strcasecmp(FNAME(fsub[mid]), FNAME(n)) <= 0) lo = mid + 1; else hi = mid;
 			}
-			open_f(lo, n);
-			order_f[lo] = n;
+			for (int k = nsub; k > lo; k--) fsub[k] = fsub[k - 1];
+			fsub[lo] = n; nsub++;
 			continue;
 		}
-		if (Check_file_type(fileinfo.fname) == 0xff || r_ng >= MAX_files) continue;
-		int n = r_ng++;
-		memcpy(pFilename_buffer[n].filename, fileinfo.fname, 100);
-		pFilename_buffer[n].filename[99] = 0;
-		pFilename_buffer[n].filesize = fileinfo.fsize;
-		int lo = 0, hi = n;
+		if (Check_file_type(fileinfo.fname) == 0xff) continue;
+		if (ng >= G_MAX || nr >= ROWS_MAX) { more_games = 1; continue; }
+		int o = pool_add(G_POOL, &g_used, G_POOL_N, fileinfo.fname);
+		if (o < 0) { more_games = 1; continue; }
+		int g = ng++;
+		game_off[g] = o; game_dir[g] = cur_dir;
+		int lo = seg_games, hi = nr;
 		while (lo < hi) {
 			int mid = (lo + hi) >> 1;
-			if (strcasecmp((char *)pFilename_buffer[order_g[mid]].filename, (char *)pFilename_buffer[n].filename) <= 0) lo = mid + 1; else hi = mid;
+			if (strcasecmp(G_POOL + game_off[rows[mid] & 0x3FFF], G_POOL + o) <= 0) lo = mid + 1; else hi = mid;
 		}
-		open_g(lo, n);
-		order_g[lo] = n;
+		open_rows(lo, nr);
+		rows[lo] = R_GAME | g;
+		nr++;
 	}
 	return 0;
 }
@@ -876,7 +917,7 @@ static const char *list_title(void)
 	case L_RECENT: return "Recently played";
 	case L_FAV:    return "Favourites";
 	case L_SET:    return l_saved ? "Saved" : "Settings";
-	case L_ALL:    return at_root() ? "All games" : base_name(br_path);
+	case L_ALL:    return "All games";
 	}
 	return "";
 }
@@ -938,22 +979,12 @@ static void list_work(int until)
 	Scr *c = &S[LIST];
 	if (!l_loading) return;
 	if (l_kind == L_ALL) {
-		if (need_open) {
-			if (lines_since_vbl() > 100) return;              // opening one takes up to ~110 lines
-			need_open = 0;
-			read_start();
-			return;
-		}
+		if (need_open) { need_open = 0; read_start(); }
 		if (!read_step(until)) return;
 		c->count = nr;
-		int sel = 0;
-		if (select_after[0]) {
-			for (int i = 0; i < nf; i++) if (IS_FOLDER(i) && !strcmp(FOLDER(i), select_after)) { sel = i; break; }
-			select_after[0] = 0;
-		}
 		l_loading = 0;
 		c->blank = 1;
-		list_set_sel(sel);
+		list_set_sel(sel_mem[L_ALL]);
 		return;
 	}
 	if (l_kind == L_FAV) {
@@ -1016,29 +1047,43 @@ static int slide_spring(s32 *pos, s32 *vel, s32 to)
 	return 1;
 }
 
+// first letter of an item (Recently played, Favourites); in All games L / R
+// go by folder instead
 static int letter(int i)
 {
-	const char *s = l_kind == L_RECENT ? base_name((char *)p_recently_play[i]) :
-	                l_kind == L_FAV ? base_name(fav[fav_list[i]]) :
-	                l_kind == L_ALL ? (rows[i] & R_HEAD ? "" : IS_FOLDER(i) ? FOLDER(i) : GAME(i)) : "";
-	if (l_kind == L_ALL && (rows[i] & R_HEAD)) return rows[i] & 0xFF;
-	return letter_of(s);
+	const char *t = l_kind == L_RECENT ? base_name((char *)p_recently_play[i]) :
+	                l_kind == L_FAV ? base_name(fav[fav_list[i]]) : "";
+	int c = (u8)t[0];
+	if (c >= 'a' && c <= 'z') c -= 32;
+	return c >= 'A' && c <= 'Z' ? c : '#';
 }
 static int letter_jump(int dir)
 {
 	Scr *c = &S[LIST];
 	int n = c->count, t = c->sel;
 	if (n <= 0) return t;
+	if (l_kind == L_ALL) {                     // the next folder's first game, or this / the one before's
+		if (dir > 0) {
+			int k = t + 1;
+			while (k < n && !is_head(LIST, k)) k++;
+			return k < n - 1 ? k + 1 : t;
+		}
+		int h = t - 1;
+		while (h >= 0 && !is_head(LIST, h)) h--;    // this folder's head
+		if (h == t - 1) {                           // already its first game: the folder before
+			h--;
+			while (h >= 0 && !is_head(LIST, h)) h--;
+		}
+		return h < 0 ? 0 : h + 1;
+	}
 	int cur = letter(t);
 	if (dir > 0) {
 		while (t < n - 1 && letter(t) == cur) t++;
 	} else {
 		if (t > 0) t--;
-		while (t > 0 && is_head(LIST, t)) t--;     // over the head of its own letter
 		int l = letter(t);
 		while (t > 0 && letter(t - 1) == l) t--;
 	}
-	while (t < n - 1 && is_head(LIST, t)) t++;
 	return t;
 }
 
@@ -1105,7 +1150,7 @@ void browse(TCHAR *path, BrowsePick *pick)
 		VBlankIntrWait();
 #ifdef EZ_TIMING
 		phase = 1;
-		if (vbl - last_vbl > 1) { sim_t[0][0] += vbl - last_vbl - 1; sim_t[0][l_loading ? 1 : 2]++; }
+		if (vbl - last_vbl > 1) { sim_t[0][0] += vbl - last_vbl - 1; sim_t[0][l_loading ? 1 : 2]++; sim_t[8][sim_was_moving ? 0 : 1] += vbl - last_vbl - 1; }
 		last_vbl = vbl;
 #endif
 		vblank_work();
@@ -1219,8 +1264,8 @@ void browse(TCHAR *path, BrowsePick *pick)
 				if (d & KEY_B) break;
 			}
 			if (yes) {
-				f_chdir(br_path);
-				f_unlink((TCHAR *)GAME(keep));
+				game_path(keep, p);
+				f_unlink((TCHAR *)p);
 				loaded = 0;
 			}
 			enter();
@@ -1251,31 +1296,19 @@ void browse(TCHAR *path, BrowsePick *pick)
 					view_to = 240 << 12;
 				}
 			} else if (!l_loading && c->count) {
-				if (l_kind == L_ALL && IS_FOLDER(c->sel)) {
-					if (a) {                           // a folder: open it here
-						char np[MAX_path_len + 104];
-						join(np, br_path, FOLDER(c->sel));
-						if (strlen(np) < MAX_path_len - 1) {
-							strcpy(br_path, np);
-							loaded = 0;
-							list_open(L_ALL, 0);
-						}
-					}
-				} else if (game) {
+				if (game) {
 					game_path(c->sel, p);
 					int st = resume && has_state(p);
 					if (!resume || st) {
 						sel_mem[l_kind] = c->sel;
 						if (l_kind == L_RECENT) set_pick(pick, 1, c->sel, st, clean, keyL);
-						else if (l_kind == L_ALL) { strcpy(path, br_path); set_pick(pick, 0, order_g[R_IX(c->sel)], st, clean, keyL); }
-						else {                         // a favourite: its folder, and its file as the only one read
+						else {                         // its folder, and its file in the entry kept for it
 							char *s = strrchr(p, '/');
 							*s = 0;
 							strcpy(path, p[0] ? p : "/");
-							memset(pFilename_buffer[0].filename, 0, sizeof pFilename_buffer[0].filename);
-							strncpy((char *)pFilename_buffer[0].filename, s + 1, 99);
-							loaded = 0;
-							set_pick(pick, 0, 0, st, clean, keyL);
+							memset(pFilename_buffer[PICK_SLOT].filename, 0, sizeof pFilename_buffer[PICK_SLOT].filename);
+							strncpy((char *)pFilename_buffer[PICK_SLOT].filename, s + 1, 99);
+							set_pick(pick, 0, PICK_SLOT, st, clean, keyL);
 						}
 						leave();
 						return;
@@ -1295,16 +1328,8 @@ void browse(TCHAR *path, BrowsePick *pick)
 		// B or left: back (up a folder, or Home)
 		int back = (down & KEY_B) || ((down & KEY_LEFT) && !set_list);
 		if (back && on_list) {
-			if (l_kind == L_ALL && !at_root()) {
-				char *s = strrchr(br_path, '/');
-				strncpy(select_after, s + 1, 99); select_after[99] = 0;
-				if (s == br_path) br_path[1] = 0; else *s = 0;
-				loaded = 0;
-				list_open(L_ALL, 0);
-			} else {
-				if (l_kind != L_SET && l_kind != L_NONE) sel_mem[l_kind] = c->sel;
-				view_to = 0;
-			}
+			if (l_kind != L_SET && l_kind != L_NONE) sel_mem[l_kind] = c->sel;
+			view_to = 0;
 		}
 
 		// motion: rows on rule_spring, never more than 3 rows from where they go; the slide on its own spring
@@ -1324,8 +1349,18 @@ void browse(TCHAR *path, BrowsePick *pick)
 
 		// box art: the chosen game's, once everything is still. It fades out
 		// as anything moves; the art in VRAM only changes while none shows.
+		// The read starts once the choice has stood for a few frames and no
+		// key moves it, while the rows still settle; a game is opened for its
+		// code only once they stand still.
 		int still = !moving && !sliding && !g_all && !l_loading;
-		art_rest = still ? art_rest + 1 : 0;
+		{
+			static int was_h = -1, was_l = -1, was_on = -1, stood;
+			if (S[HOME].sel != was_h || S[LIST].sel != was_l || on_list != was_on || hold_dir) stood = 0;
+			else if (stood < 255) stood++;
+			was_h = S[HOME].sel; was_l = S[LIST].sel; was_on = on_list;
+			settled = stood >= 2 && !sliding && !g_all && !l_loading;
+		}
+		art_rest = settled ? art_rest + 1 : 0;
 		{
 			static char want[MAX_path_len + 104];
 			int side = ART_LIST;
@@ -1333,13 +1368,25 @@ void browse(TCHAR *path, BrowsePick *pick)
 			if (!on_list && home_n && home[S[HOME].sel] == H_CONTINUE) { strcpy(want, (char *)p_recently_play[0]); side = ART_HOME; }
 			else if (on_list && is_game(S[LIST].sel) && !l_saved) game_path(S[LIST].sel, want);
 			int same = side == art_side && !strcmp(want, art_path);
-			if (art_k && (!same || !still)) art_k = art_k > 13 ? art_k - 13 : 0;
-			if (!art_k && still && !same) {
+			if (settled && !same) {                    // the read can start while the old art fades
 				strcpy(art_path, want); art_side = side;
 				art_want(want[0] ? want : NULL, side);
+				same = 1;
 			}
-			if (same && still && want[0] && art_rest >= 12 && art_state() == ART_READY && art_k < 64)
-				art_k = art_k + 5 > 64 ? 64 : art_k + 5;
+			int show = same && settled && want[0] && art_state() == ART_READY;
+#ifdef EZ_TIMING
+			{                                          // sim_art: the frame of a press, then of each step to the art showing
+				extern volatile u32 sim_art[16];
+				static int ws, wst, wk;
+				if (down) sim_art[0] = sim_vbl;
+				if (settled && !ws) sim_art[13] = sim_vbl;
+				if (still && !wst) sim_art[14] = sim_vbl;
+				if (art_k && !wk) sim_art[15] = sim_vbl;
+				ws = settled; wst = still; wk = art_k;
+			}
+#endif
+			if (!show) art_k = art_k > 13 ? art_k - 13 : 0;
+			else if (art_rest >= 6 && art_k < 64) art_k = art_k + 8 > 64 ? 64 : art_k + 8;
 		}
 
 		plan_regs();
@@ -1353,10 +1400,26 @@ void browse(TCHAR *path, BrowsePick *pick)
 		phase = 4;
 #endif
 		if (!left) list_work(175);                             // a folder entry up to ~40
-		if (!left && still && !art_k) art_work(185);           // the art in VRAM changes only while none shows
+		if (!left && settled) art_work(185, (still ? ART_OPEN_ROM : 0) | (art_k ? 0 : ART_VRAM));
+		// resting on a game with its art up: the codes of the games above and
+		// below, so moving to one needn't wait for the list to stand still
+		if (!left && still && on_list && art_k == 64 && art_rest > 30) {
+			static int pf_sel = -1, pf_kind = -1, pf_step;
+			if (S[LIST].sel != pf_sel || l_kind != pf_kind) { pf_sel = S[LIST].sel; pf_kind = l_kind; pf_step = 0; }
+			while (pf_step < 2) {
+				int t = step_sel(&S[LIST], LIST, pf_step ? -1 : 1);
+				if (t == S[LIST].sel || !is_game(t)) { pf_step++; continue; }
+				static char pf[MAX_path_len + 104];
+				game_path(t, pf);
+				if (!art_prefetch(pf)) break;
+				pf_step++;
+				break;                               // one a frame
+			}
+		}
 		if (!left && fav_dirty && boot_vbl > FAV_WAIT && !moving && !sliding && !l_loading) write_favs();
 #ifdef EZ_TIMING
 		sim_count(sim_t[sliding ? 2 : moving & 2 ? 1 : moving & 1 ? 4 : 3], lines_since_vbl());
+		sim_was_moving = moving || sliding || (art_k > 0 && art_k < 64);
 #endif
 	}
 }

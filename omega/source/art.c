@@ -4,6 +4,9 @@
 #include <string.h>
 #include "ff.h"
 #include "art.h"
+#if defined(EZ_SIM) || defined(EZ_PERF)
+#define EZ_TIMING
+#endif
 
 extern u8 pReadCache[];
 u32 Check_file_type(TCHAR *pfilename);
@@ -23,16 +26,27 @@ u32 Check_file_type(TCHAR *pfilename);
 #define S_LUT     ((u8 *)(pReadCache + 0x2000))       // per colour: its palette entry, 0xFF not yet
 #define S_CHIST   ((u16 *)(pReadCache + 0x3000))      // how many colours are used n times
 #define S_SUM     ((u32 *)(pReadCache + 0x3800))      // per entry: red, green, blue, pixels
-#define S_ERR     ((s16 *)(pReadCache + 0x4800))      // two rows of error, 3 x 128 each, in 1/16
 #define S_FIL     ((FIL *)(pReadCache + 0x5400))
 #define NPAL      224
 _Static_assert(sizeof(FIL) <= 0xC00, "the file fits");
 
 static u8 pal_r[NPAL], pal_g[NPAL], pal_b[NPAL];
+static s16 S_ERR[2 * 3 * 128];             // two rows of error, 3 x 128 each, in 1/16: in fast RAM
 static int npal;
 
-enum { ST_IDLE, ST_ROM, ST_OPEN, ST_READ, ST_HIST, ST_PICK, ST_SUM, ST_DITHER, ST_READY, ST_NONE };
+enum { ST_IDLE, ST_ROM, ST_OPEN, ST_READ, ST_HIST, ST_PICK, ST_SUM, ST_DITHER, ST_READY, ST_NONE, ST_FILL };
 static int st = ST_IDLE;
+#ifdef EZ_TIMING
+extern volatile u32 sim_vbl;
+// sim_art[st]: the frame each state was reached in; [5] a dithered row's
+// lines at most, [9] fill steps, [11] a fill step's lines at most, [12] calls
+// in ST_FILL; [0], [13] .. [15] set by the launcher (a press, settled, still,
+// the art showing)
+volatile u32 sim_art[16];
+#define AT(x) (sim_art[x] = sim_vbl)
+#else
+#define AT(x) ((void)0)
+#endif
 static char want_path[300];
 static int want_side;
 static char raw_path[300];                 // the picture in RAW is this game's
@@ -54,6 +68,40 @@ static u32 hash(const char *s) { u32 h = 2166136261u; while (*s) h = (h ^ (u8)*s
 static int lines(void) { return ((*(vu16 *)0x04000006) + 228 - 160) % 228; }
 
 static void close_file(void) { if (file_open) { f_close(S_FIL); file_open = 0; } }
+
+// the game's code: from the cache, or read from its header (and kept)
+static int game_code(const char *path, char *code, int may_open)
+{
+	u32 h = hash(path);
+	for (int k = 0; k < CODES; k++)
+		if (code_hash[k] == h) { memcpy(code, &code_val[k], 4); return code_val[k] ? 1 : 0; }
+	if (!may_open) return -1;
+	int ok = 0;
+	if (f_open(S_FIL, path, FA_READ) == FR_OK) {
+		if (f_lseek(S_FIL, 0xAC) == FR_OK && f_read(S_FIL, code, 4, &got) == FR_OK && got == 4) ok = 1;
+		f_close(S_FIL);
+	}
+	for (int k = 0; k < 4 && ok; k++) {
+		int c = (u8)code[k];
+		if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) ok = 0;
+	}
+	code_hash[code_next] = h;
+	if (ok) memcpy(&code_val[code_next], code, 4); else code_val[code_next] = 0;
+	code_next = (code_next + 1) % CODES;
+	return ok;
+}
+
+int art_prefetch(const char *path)
+{
+	char code[4];
+	if (!path || !path[0] || file_open) return 1;
+	const char *f = strrchr(path, '/');
+	if (Check_file_type((TCHAR *)(f ? f + 1 : path)) != 0) return 1;
+	if (game_code(path, code, 0) >= 0) return 1;
+	if (lines() > 40) return 0;
+	game_code(path, code, 1);
+	return 1;
+}
 
 void art_reset(void) { conv_side = -1; if (st == ST_READY) st = ST_IDLE; }
 
@@ -111,7 +159,7 @@ static inline __attribute__((always_inline)) u32 faded(u16 c, int k, int *r, int
 	return (*r >> 1) << 8 | (*g >> 1) << 4 | (*b >> 1);
 }
 
-static IWRAM_CODE ARM_CODE int nearest(int r, int g, int b)
+static IWRAM_CODE ARM_CODE __attribute__((noinline)) int nearest(int r, int g, int b)
 {
 	int best = 0, bd = 0x7FFFFFFF;
 	for (int k = 0; k < npal; k++) {
@@ -132,7 +180,7 @@ static inline __attribute__((always_inline)) u32 tile_byte(int t, int x, int y)
 }
 
 // one row, dithered, into the tiles from t
-static IWRAM_CODE ARM_CODE void dither_row(int y, int t)
+static IWRAM_CODE ARM_CODE __attribute__((noinline)) void dither_row(int y, int t)
 {
 	s16 *cur = S_ERR + (y & 1) * 3 * 128, *nxt = S_ERR + (~y & 1) * 3 * 128;
 	for (int k = 0; k < 3 * 128; k++) nxt[k] = 0;
@@ -166,6 +214,41 @@ static IWRAM_CODE ARM_CODE void dither_row(int y, int t)
 	}
 }
 
+// Every other colour's entry: the nearest of the 224, found for all 4096 at
+// once by spreading them out over the colour cube, a channel at a time (see
+// fill_step). The distances go where the counts were.
+#define S_DIST S_COUNT
+static void fill_start(void)
+{
+	for (int k = 0; k < 4096; k++) S_DIST[k] = S_LUT[k] == 0xFF ? 0xFFFF : 0;
+}
+// One channel's pass over half the cube's lines along it: each colour takes
+// the entry of its neighbour along the line if that is nearer, forwards and
+// back. After all three channels each colour has its nearest by distance
+// along the channels (7 a step of red, 8 of green, 6 of blue).
+static IWRAM_CODE ARM_CODE __attribute__((noinline)) void fill_step(int k)
+{
+	static const int stride[3] = { 1, 16, 256 }, other[3][2] = { { 16, 256 }, { 1, 256 }, { 1, 16 } }, cost[3] = { 6, 8, 7 };
+	int ax = k >> 1, st = stride[ax], w = cost[ax], o1 = other[ax][0], o2 = other[ax][1];
+	u16 *D = S_DIST;
+	u8 *L = S_LUT;
+	for (int a = (k & 1) * 8; a < (k & 1) * 8 + 8; a++)
+		for (int c = 0; c < 16; c++) {
+			int base = a * o1 + c * o2;
+			u32 prev = D[base];
+			for (int i = 1, p = base + st; i < 16; i++, p += st) {
+				u32 d = D[p], n = prev + w;
+				if (n < d) { D[p] = d = n; L[p] = L[p - st]; }
+				prev = d;
+			}
+			for (int i = 14, p = base + 14 * st; i >= 0; i--, p -= st) {
+				u32 d = D[p], n = prev + w;
+				if (n < d) { D[p] = d = n; L[p] = L[p + st]; }
+				prev = d;
+			}
+		}
+}
+
 static void hist_start(int side)
 {
 	make_fade(side);
@@ -173,7 +256,7 @@ static void hist_start(int side)
 	row = 0;
 }
 
-static void hist_rows(int until)
+static IWRAM_CODE ARM_CODE __attribute__((noinline)) void hist_rows(int until)
 {
 	while (row < H && (until < 0 || lines() < until)) {
 		const u16 *src = PIX + row * W;
@@ -187,7 +270,7 @@ static void hist_rows(int until)
 }
 
 // the 224 most used colours: their entries in the LUT, the rest 0xFF
-static void pick(void)
+static IWRAM_CODE ARM_CODE __attribute__((noinline)) void pick(void)
 {
 	memset(S_CHIST, 0, 1024 * 2);
 	for (int k = 0; k < 4096; k++) if (S_COUNT[k]) S_CHIST[S_COUNT[k] > 1023 ? 1023 : S_COUNT[k]]++;
@@ -207,7 +290,7 @@ static void pick(void)
 	row = 0;
 }
 
-static void sum_rows(int until)
+static IWRAM_CODE ARM_CODE __attribute__((noinline)) void sum_rows(int until)
 {
 	while (row < H && (until < 0 || lines() < until)) {
 		const u16 *src = PIX + row * W;
@@ -235,38 +318,25 @@ static void make_palette(u16 *pal)
 	row = 0;
 }
 
-void art_work(int until)
+void art_work(int until, int flags)
 {
 	while (lines() < until) {
+#ifdef EZ_TIMING
+		{ static int was = -1; if (st != was) { AT(st); was = st; } }
+#endif
 		switch (st) {
 		case ST_ROM: {                                      // the game's code, from its header
-			if (lines() > 40) return;                       // opening a file can take a frame's worth
 			char code[4];
-			int ok = 0, known = -1;
-			u32 h = hash(want_path);
-			for (int k = 0; k < CODES; k++) if (code_hash[k] == h) known = k;
-			if (known >= 0) { memcpy(code, &code_val[known], 4); ok = code_val[known] != 0; }
-			else if (f_open(S_FIL, want_path, FA_READ) == FR_OK) {
-				if (f_lseek(S_FIL, 0xAC) == FR_OK && f_read(S_FIL, code, 4, &got) == FR_OK && got == 4) ok = 1;
-				f_close(S_FIL);
-			}
-			for (int k = 0; k < 4 && ok; k++) {
-				int c = (u8)code[k];
-				if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) ok = 0;
-			}
-			if (known < 0) {
-				code_hash[code_next] = h;
-				if (ok) memcpy(&code_val[code_next], code, 4); else code_val[code_next] = 0;
-				code_next = (code_next + 1) % CODES;
-			}
+			int ok = game_code(want_path, code, (flags & ART_OPEN_ROM) && lines() <= 120);   // opening one can take a frame's worth
+			if (ok < 0) return;
 			if (!ok) { st = ST_NONE; return; }
 			snprintf(raw_path, sizeof raw_path, "/IMGS/%c/%c/%c%c%c%c.bmp", code[0], code[1], code[0], code[1], code[2], code[3]);
 			raw_ok = 0;
 			st = ST_OPEN;
 			break;
 		}
-		case ST_OPEN:
-			if (lines() > 40) return;
+		case ST_OPEN:                                       // a small folder: quick
+			if (lines() > 60) return;
 			if (f_open(S_FIL, raw_path, FA_READ) != FR_OK) { st = ST_NONE; return; }
 			file_open = 1;
 			row = 0;                                        // bytes read, here
@@ -274,7 +344,7 @@ void art_work(int until)
 			break;
 		case ST_READ: {
 			if (lines() > until - 60) return;
-			int n = RAW_SIZE - row > 2048 ? 2048 : RAW_SIZE - row;
+			int n = RAW_SIZE - row > 4096 ? 4096 : RAW_SIZE - row;
 			if (f_read(S_FIL, RAW + row, n, &got) != FR_OK) { close_file(); st = ST_NONE; return; }
 			row += got;
 			if (got < (UINT)n && row < 54 + W * H * 2) { close_file(); st = ST_NONE; return; }   // too short
@@ -294,15 +364,30 @@ void art_work(int until)
 			break;
 		case ST_SUM:
 			sum_rows(until);
-			if (row >= H) {
-				make_palette((u16 *)0x05000200 + ART_PAL0);   // the art isn't shown while it changes
+			if (row >= H) { fill_start(); row = 0; st = ST_FILL; }
+			break;
+		case ST_FILL:                                       // three channels, in halves
+#ifdef EZ_TIMING
+			sim_art[12]++;
+			while (row < 6 && lines() < until - 40) { int t0 = lines(); fill_step(row++); sim_art[9]++; int d = lines() - t0; if (d > (int)sim_art[11]) sim_art[11] = d; }
+#else
+			while (row < 6 && lines() < until - 40) fill_step(row++);
+#endif
+			if (row < 6) return;
+			{
+				if (!(flags & ART_VRAM)) return;              // the art isn't shown while it changes
+				make_palette((u16 *)0x05000200 + ART_PAL0);
 				conv_side = -1;
 				st = ST_DITHER;
 			}
 			break;
 		case ST_DITHER:
-			if (lines() > until - 80) return;
+			if (!(flags & ART_VRAM) || lines() > until - 20) return;
+#ifdef EZ_TIMING
+			{ int t0 = lines(); dither_row(row++, ART_STRIP_T); int d = lines() - t0; if (d > (int)sim_art[5]) sim_art[5] = d; }
+#else
 			dither_row(row++, ART_STRIP_T);
+#endif
 			if (row >= H) { conv_side = want_side; st = ST_READY; }
 			break;
 		default:

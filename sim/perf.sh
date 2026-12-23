@@ -22,7 +22,7 @@ v = list(map(int, lines[-2].split(":")[1].split()))
 ph = list(map(int, lines[-1].split(":")[1].split()))
 print("%-22s %s" % ("VBlank came during", " ".join("%s %d" % (n, ph[k]) for k, n in [(1, "vblank work"), (2, "keys"), (3, "drawing rows"), (4, "reading")] if ph[k]) or "nothing"))
 what = {1: "list moving", 2: "screen slide", 3: "still", 4: "Home moving"}
-print("%-22s %4d (%d while reading, %d not)" % ("frames missed", v[0], v[1], v[2]))
+print("%-22s %4d (%d while reading, %d not; %d while anything moves or fades, %d at rest)" % ("frames missed", v[0], v[1], v[2], v[24], v[25]))
 print("%-22s %4d, longest %d lines; opening one %d" % ("folder entries read", v[15], v[17], v[16]))
 print("%-22s %4d, %d lines on average, longest %d" % ("rows drawn", v[18], v[19] // max(v[18], 1), v[20]))
 print("%-22s %d lines on average, longest %d" % ("VBlank work", v[22] // max(v[21], 1), v[23]))
